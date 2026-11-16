@@ -165,8 +165,11 @@ TabGod's window order check (QueFix), for `"app":"tabgod"` only (the phone ignor
 ```
 - Present only while live mode is on, or for 10 minutes after a manual scan; absent otherwise (the phone then shows
   no QueFix line).
-- `rows`: sorted by `rank`, at most 100. `name`: the profile, already privacy-scrubbed by the PC, never a window
-  title; `"Window <rank>"` when unknown. `position`: display text, `"1,204"` or `"64%"` when `bar` is true.
+- `rows`: at most 100, in the order the PC lists them: readings it is sure of first, shortest queue first, then
+  the unsure ones. `rank`: the row's place in that list, 1..n (TabGod before 2.0.19 sent its sort score here, the
+  queue number itself, so the phone orders by `sure` first and `rank` second, which is right for both). `name`:
+  the profile, already privacy-scrubbed by the PC, never a window title; `"Window <rank>"` when unknown. Names in
+  `out_of_order` are written the same way as the rows' names, so the phone can mark those rows. `position`: display text, `"1,204"` or `"64%"` when `bar` is true.
   `sure`: false when the read is uncertain. `near`: true when the profile is near the front (above 90 %, or under
   1,000 in the queue); `near_count` counts them. `desktop`: the virtual desktop number, or null.
 - `out_of_order`: at most 5 pairs, `first` should be before `then`; `out_of_order_count` is the full count.

@@ -100,7 +100,7 @@ export function normalizeStatus(raw) {
 
 // ---------- QueFix (TabGod's window order, PROTOCOL.md) ----------
 
-// TabGod's optional `quefix`: null when missing or unusable. Rows by rank, at most 100; names masked again here and
+// TabGod's optional `quefix`: null when missing or unusable. Rows sure first, then by rank, at most 100; names masked again here and
 // "Window <rank>" when blank; at most 5 out-of-order pairs.
 export function normalizeQuefix(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -118,7 +118,9 @@ export function normalizeQuefix(raw) {
         desktop: count(x.desktop),
       };
     })
-    .sort((a, b) => a.rank - b.rank)
+    // TabGod's own order: sure readings first, then by rank, so an unsure "1" never sits at the top as the
+    // shortest queue. Sorting by rank alone moved unsure rows back between sure ones, out of number order.
+    .sort((a, b) => (a.sure === b.sure ? 0 : a.sure ? -1 : 1) || a.rank - b.rank)
     .slice(0, 100);
   const pairs = (Array.isArray(raw.out_of_order) ? raw.out_of_order : [])
     .filter((x) => x && typeof x === "object")

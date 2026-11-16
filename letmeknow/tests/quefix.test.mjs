@@ -119,3 +119,26 @@ test("the QueFix list marks near-front rows in green and counts them at the top"
   assert.match(app, /near front`\)\)/);
   assert.match(css, /\.qf-item\.near \{[^}]*var\(--green\)/);
 });
+
+// ---------- Unsure readings, long names, the top bar ----------
+
+test("rows keep TabGod's order: sure readings first, then by rank, so an unsure reading never leads", () => {
+  const q = normalizeQuefix({ rows: [
+    { rank: 1, name: "4", position: "?", sure: false }, { rank: 3, name: "9", position: "2,000" },
+    { rank: 2, name: "6", position: "1,100" }, { rank: 4, name: "2", position: "1,900", sure: false },
+  ] });
+  assert.deepEqual(q.rows.map((r) => [r.rank, r.sure]), [[2, true], [3, true], [1, false], [4, false]]);
+});
+
+test("the QueFix list marks unsure readings with ?, counts them, notes the 100-row cap and keeps the bar in sight", () => {
+  const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(app, /el\("span", "qf-q", place \? " \?" : "\?"\)/);
+  assert.match(app, /not sure \(\?\)/);
+  assert.match(app, /Showing \$\{q\.rows\.length\} of \$\{q\.windows\} windows\./);
+  assert.match(app, /QueFix isn’t on any more/); // a curly apostrophe
+  assert.ok(html.includes('id="detail-sub"'));
+  assert.match(css, /#detail > \.bar \{[^}]*position: sticky/);
+  assert.match(css, /\.qf-num \{[^}]*white-space: nowrap/); // a profile number never breaks over two lines
+});

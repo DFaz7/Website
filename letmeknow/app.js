@@ -13,7 +13,7 @@ import {
   reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.2.0";
+export const VERSION = "2.2.1";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -350,9 +350,12 @@ function renderQuefix() {
   const l = (pc && live.get(pc.key)) || {};
   const q = l.status && l.status.quefix;
   const now = Date.now();
+  // Short, to fit between Back and the edge on a small phone: "Live · scanned 8 s ago".
+  const age = pc && q ? [q.live && !l.error ? "Live" : "", scannedText(q, now)].filter(Boolean).join(" · ") : "";
+  barSub(age.charAt(0).toUpperCase() + age.slice(1));
   if (!pc || !q) {
     const box = el("div", "card nothing");
-    box.append(el("b", null, "QueFix isn't on any more"),
+    box.append(el("b", null, "QueFix isn’t on any more"),
       el("span", null, pc ? `TabGod on ${pcName(pc)} shows it while live mode is on, or for 10 minutes after a scan.` : "That PC was removed."));
     patchChildren(body, [box]);
     return;
@@ -364,8 +367,12 @@ function renderQuefix() {
   line.append(appBadge(pc.app), el("span", "detail-device", device));
   const meta = el("div", "detail-meta");
   if (q.nearCount) meta.append(el("span", "pill near", `${q.nearCount} near front`));
-  meta.append(el("span", q.inOrder ? "pill on" : "pill warn", q.inOrder ? "All in order" : `${q.outOfOrderCount || q.outOfOrder.length} out of order`),
-    el("span", l.error ? "updated warn" : "updated", l.error ? reachText(device, l.okAt, now) : [q.live ? "Live" : "", scannedText(q, now)].filter(Boolean).join(" · ")));
+  meta.append(el("span", q.inOrder ? "pill on" : "pill warn", q.inOrder ? "All in order" : `${q.outOfOrderCount || q.outOfOrder.length} out of order`));
+  // Readings TabGod isn't sure of (shown "?" on the PC too): counted, so a "?" in the list is expected.
+  const unsure = q.rows.filter((r) => !r.sure).length;
+  if (unsure) meta.append(el("span", "pill", `${unsure} not sure (?)`));
+  // Live and how old the scan is are in the top bar; here only when the PC can't be reached.
+  if (l.error) meta.append(el("span", "updated warn", reachText(device, l.okAt, now)));
   const sum = `${q.windows} ${q.windows === 1 ? "window" : "windows"}${q.desktops ? ` on ${q.desktops} ${q.desktops === 1 ? "desktop" : "desktops"}` : ""}`;
   top.append(line, el("h2", "detail-task", "QueFix"), el("p", "muted", sum), meta);
   nodes.push(top);
@@ -381,41 +388,52 @@ function renderQuefix() {
 
   // A plain list in rank order: the profile (its number first and large) and its queue position.
   const head = el("div", "qf-head");
-  head.append(el("span", null, "Profile"), el("span", null, "Queue position"));
+  head.append(el("span", null, "Profile"), el("span", null, q.rows.length > 1 ? "Queue, shortest first" : "Queue position"));
   nodes.push(head);
-  const list = el("div", "card qf-list");
+  // Greyed like the home row while the PC can't be reached: these are the last known places, not live ones.
+  const list = el("div", `card qf-list${l.error ? " stale" : ""}`);
   list.setAttribute("role", "list");
   if (!q.rows.length) list.append(el("p", "muted pad", "No windows listed."));
   for (const r of q.rows) {
     const bad = outOfOrderRow(q, r);
-    const row = el("div", `qf-item${r.near ? " near" : ""}${bad ? " bad" : ""}`);
+    const row = el("div", `qf-item${r.near ? " near" : ""}${bad ? " bad" : ""}${r.sure ? "" : " unsure"}`);
     row.setAttribute("role", "listitem");
     const num = profileNumber(r.name);
     const rest = num ? r.name.replace(/\s*\(\d+\)\s*$/, "").replace(/^\s*\d+\s*$/, "") : r.name;
     const who = el("div", "qf-who");
-    who.append(el("span", "qf-num", num || r.name));
+    // A name with no profile number is shown smaller than a number, so a long one doesn't fill the row.
+    who.append(el("span", num ? "qf-num" : "qf-num word", num || r.name));
     if (num && rest) who.append(el("span", "qf-name", rest));
-    if (!r.sure) {
-      const dot = el("span", "qf-unsure");
-      dot.setAttribute("role", "img");
-      dot.setAttribute("aria-label", "not sure");
-      dot.title = "not sure";
-      who.append(dot);
-    }
     const pos = el("div", "qf-right");
     if (r.near) pos.append(el("span", "qf-near", "near front"));
-    pos.append(el("span", "qf-pos", r.position || "–"));
+    // An unsure reading ends in "?", as on the PC; an unreadable one is just "?".
+    const place = r.position && r.position !== "?" ? r.position : r.sure ? "–" : "";
+    const p = el("span", "qf-pos", place);
+    if (!r.sure) p.append(el("span", "qf-q", place ? " ?" : "?"));
+    pos.append(p);
     row.append(who, pos);
     row.setAttribute("aria-label", `Profile ${r.name}, queue position ${r.position || "unknown"}${r.near ? ", near the front" : ""}`
       + `${r.sure ? "" : ", not sure"}${bad ? ", out of order" : ""}`);
     list.append(row);
   }
   nodes.push(list);
+  // TabGod sends at most 100 rows: say so when it counted more windows than the list holds.
+  if (q.windows > q.rows.length && q.rows.length) {
+    nodes.push(el("p", "foot", `Showing ${q.rows.length} of ${q.windows} windows.`));
+  }
   patchChildren(body, nodes);
+}
+
+// The small line under the PC's name in the detail view's top bar, which stays put while a long list scrolls.
+function barSub(text) {
+  const sub = $("detail-sub");
+  if (sub.textContent !== text) sub.textContent = text;
+  sub.hidden = !text;
 }
 
 function renderDetail() {
   if (detailOf.view === "quefix") return renderQuefix();
+  barSub("");
   const body = $("detail-body");
   const pc = state.pcs.find((p) => p.key === detailOf.key);
   const l = (pc && live.get(pc.key)) || {};

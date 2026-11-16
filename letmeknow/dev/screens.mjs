@@ -90,6 +90,75 @@ async function view(name, w, h, ua, theme, script = "", full = false) {
   console.log("saved", name);
 }
 
+// QueFix in every look mock_pc.py has (LMK_SCENES=quefix): ZBook's QueFix row on the home screen, its list, and the
+// list scrolled to the bottom, at three phone sizes in both themes. LMK_QF picks some looks, LMK_QF_SIZES some sizes.
+const QF_PC = 8792; // ZBook's TabGod
+const QF_LOOKS = (process.env.LMK_QF || "in-order-60,out-1,out-many,near,unsure,bars,one,cap,long-names,manual-old,live,stale,off").split(",");
+const QF_SIZES = { "375": [375, 812], "320": [320, 568], "430": [430, 932] };
+const devGet = async (port, path) => (await fetch(`http://localhost:${port}${path}`)).json();
+const zbookRow = `[...document.querySelectorAll("#list .pc")].find((c) => c.querySelector(".pc-name").textContent === "ZBook")
+  ?.querySelector(".quefix-row")`;
+// One QueFix photo: the theme is set before the one page load (the site is already open), then `steps` runs.
+async function qshot(name, w, h, theme, steps) {
+  await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: true });
+  await send("Emulation.setUserAgentOverride", { userAgent: IPHONE_UA });
+  await setTheme(theme);
+  await go(SITE);
+  await steps();
+  await sleep(600);
+  const shot = await send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(out, `${name}.png`), Buffer.from(shot.data, "base64"));
+  console.log("saved", name);
+}
+async function quefixScenes() {
+  const sizes = (process.env.LMK_QF_SIZES || "375,320,430").split(",");
+  const toRow = () => evaluate(`${zbookRow}?.scrollIntoView({ block: "center" })`);
+  const open = () => evaluate(`${zbookRow}?.click()`);
+  for (const look of QF_LOOKS) {
+    // "stale": a live list from a PC that stopped answering; "off": the list was open when QueFix went away.
+    await devGet(QF_PC, `/dev/quefix?scene=${look === "stale" || look === "off" ? "live" : look}`);
+    await devGet(QF_PC, "/dev/down?on=0");
+    for (const size of sizes) {
+      const [w, h] = QF_SIZES[size];
+      for (const theme of ["dark", "light"]) {
+        const tag = `qf-${look}-${size}-${theme}`;
+        if (look === "stale") {
+          // seen once (kept by the app), then the PC goes quiet: the load's own fetch fails and both turn grey
+          await devGet(QF_PC, "/dev/down?on=1");
+          await qshot(`${tag}-row`, w, h, theme, async () => { await sleep(2500); await toRow(); });
+          await qshot(`${tag}-list`, w, h, theme, async () => { await sleep(2500); await open(); });
+          await devGet(QF_PC, "/dev/down?on=0");
+          continue;
+        }
+        if (look === "off") {
+          await qshot(`${tag}-list`, w, h, theme, async () => {
+            await open();
+            await devGet(QF_PC, "/dev/quefix?scene=");
+            await sleep(11000); // the next 10 s refresh finds no quefix
+          });
+          await devGet(QF_PC, "/dev/quefix?scene=live");
+          continue;
+        }
+        await qshot(`${tag}-row`, w, h, theme, toRow);
+        await qshot(`${tag}-list`, w, h, theme, open);
+        if (["in-order-60", "cap", "long-names", "unsure"].includes(look) && size === "375") {
+          await qshot(`${tag}-end`, w, h, theme, async () => {
+            await open();
+            await sleep(400);
+            await sleep(800); // the slide-in has finished, so the page is its full height
+            const last = await evaluate(`(() => {
+              const n = document.getElementById("detail-body").lastElementChild;
+              scrollTo(0, document.documentElement.scrollHeight);
+              return [n?.className, n?.textContent.slice(-40), scrollY, document.documentElement.scrollHeight, innerHeight].join(" | ");
+            })()`);
+            console.log("end of list:", last);
+          });
+        }
+      }
+    }
+  }
+}
+
 try {
   ws = new WebSocket(await connect());
   await new Promise((r) => ws.addEventListener("open", r, { once: true }));
@@ -177,6 +246,7 @@ try {
     })()`);
     console.log("back checks (want false,true,false,true,false):", back.join(","));
   }
+  if (scenes.includes("quefix")) await quefixScenes();
 } finally {
   try {
     ws?.close();

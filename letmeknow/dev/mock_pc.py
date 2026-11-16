@@ -66,6 +66,47 @@ def norm_code(text: str) -> str:
     return f"{s[:4]}-{s[4:]}" if len(s) == 8 else ""
 
 
+QUEFIX_SCENES = ("in-order-60", "out-1", "out-many", "near", "unsure", "bars", "one", "cap", "long-names",
+                 "manual-old")
+
+
+def quefix_scene(scene: str) -> dict:
+    """A QueFix view for one look of the list (GET /dev/quefix?scene=...): how many windows, which are out of order,
+    near the front, not sure or progress bars, and how old the scan is. Positions rise with rank, as TabGod sends
+    them; unsure rows come after the sure ones (TabGod's own order: an unconfirmed reading never leads)."""
+    n = {"in-order-60": 60, "one": 1, "cap": 100, "long-names": 12}.get(scene, 24)
+    long_names = ["Alexandra-Catherine Montgomery-Smythe (14)", "Christopher Wolfeschlegel (3)",
+                  "Profile with a really very long name indeed", "Maximilian (102)"]
+    rows = []
+    for i in range(n):
+        rank = i + 1
+        if scene == "long-names" and i < len(long_names):
+            name = long_names[i]
+        else:
+            name = ["Milo (10)", "3", "Ava (7)", "", "12", "Jo (5)"][i] if i < 6 else str(20 + i)
+        bar = scene == "bars" and i % 3 == 1
+        queue = (120 if scene == "near" else 842 if scene != "manual-old" else 1204) + i * (95 if scene == "near" else 311)
+        pct = max(5, 97 - i * 4)
+        position = f"{pct}%" if bar else f"{queue:,}"
+        near = pct > 90 if bar else queue < 1000
+        rows.append({"rank": rank, "name": name, "position": position, "bar": bar, "sure": True, "near": near,
+                     "desktop": 1 + i % 3})
+    if scene == "unsure":
+        # three readings the engine isn't sure of, one of them unreadable ("?"): TabGod lists them last
+        for r, pos in zip(rows[1:4], ["1,153", "?", "2,397"]):
+            r.update(sure=False, near=False, position=pos)
+        rows = [r for r in rows if r["sure"]] + [r for r in rows if not r["sure"]]
+    pairs = {"out-1": [{"first": "7", "then": "3"}],
+             "out-many": [{"first": "7", "then": "3"}, {"first": "12", "then": "Jo (5)"}, {"first": "24", "then": "22"},
+                          {"first": "31", "then": "27"}, {"first": "40", "then": "33"}]}.get(scene, [])
+    out_count = {"out-1": 1, "out-many": 8}.get(scene, 0)
+    age = 260 if scene == "manual-old" else 4
+    return {"live": scene != "manual-old", "scanned_at": now_iso(time.time() - age),
+            "windows": 120 if scene == "cap" else n,
+            "desktops": 1 if n == 1 else 3, "near_count": sum(r["near"] for r in rows), "in_order": out_count == 0,
+            "out_of_order_count": out_count, "out_of_order": pairs, "rows": rows}
+
+
 class FakePC:
     def __init__(self, name: str, app: str, port: int, tasks: list[dict], busy: bool, down: bool = False,
                  revoked: bool = False, quefix: str = ""):
@@ -137,7 +178,9 @@ class FakePC:
 
     def quefix_view(self) -> dict:
         """TabGod's QueFix (PROTOCOL.md): 24 windows on 3 desktops by queue position; "live" has two out of order and
-        two near the front, "scan" one near the front."""
+        two near the front, "scan" one near the front. Any other value is one of the QUEFIX_SCENES below."""
+        if self.quefix in QUEFIX_SCENES:
+            return quefix_scene(self.quefix)
         live = self.quefix == "live"
         names = ["Milo (10)", "3", "Ava (7)", "", "12", "Jo (5)"]
         rows = []
@@ -279,6 +322,14 @@ def make_handler(pc: FakePC, origins: set[str]):
                     return self.send(200, {"app": pc.app, "protocol": 1, "version": "mock"})
                 if method == "GET" and path == "/dev/code" and not self.headers.get("Origin"):
                     return self.send(200, {"code": pc.code, "qr": pc.qr_text()})
+                # Test hooks for the screenshots (no Origin, so the app itself can't call them): which QueFix look
+                # TabGod shows ("" for none, as when QueFix is turned off), and whether the PC stops answering.
+                if method == "GET" and path == "/dev/quefix" and not self.headers.get("Origin") and pc.app == "tabgod":
+                    pc.quefix = self.path.partition("scene=")[2]
+                    return self.send(200, {"quefix": pc.quefix})
+                if method == "GET" and path == "/dev/down" and not self.headers.get("Origin"):
+                    pc.down = self.path.endswith("on=1")
+                    return self.send(200, {"down": pc.down})
                 if method == "POST" and path == "/v1/pair":
                     return self.pair(body)
                 did = self.me()
