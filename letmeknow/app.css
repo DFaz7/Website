@@ -26,6 +26,8 @@
   --smu-soft: rgba(122, 165, 255, .16);
   --tg: #c69cff;
   --tg-soft: rgba(198, 156, 255, .16);
+  --ap: #5fd4e6;
+  --ap-soft: rgba(95, 212, 230, .16);
   --shadow: 0 0 0 1px rgba(255, 255, 255, .04);
   --radius: 18px;
   --radius-in: 12px;
@@ -59,6 +61,8 @@
   --smu-soft: rgba(36, 89, 214, .1);
   --tg: #7d34c9;
   --tg-soft: rgba(125, 52, 201, .1);
+  --ap: #0b7285;
+  --ap-soft: rgba(11, 114, 133, .1);
   --shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 4px 16px rgba(0, 0, 0, .05);
 }
 
@@ -242,6 +246,7 @@ svg { display: block; }
 .app-badge svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
 .app-smu { background: var(--smu-soft); color: var(--smu); }
 .app-tabgod { background: var(--tg-soft); color: var(--tg); }
+.app-anyphone { background: var(--ap-soft); color: var(--ap); }
 .app-other { background: var(--tile); color: var(--muted); }
 
 .pill { flex: none; font-size: 13px; font-weight: 650; padding: 5px 10px; border-radius: 999px; background: var(--tile); color: var(--muted); white-space: nowrap; }

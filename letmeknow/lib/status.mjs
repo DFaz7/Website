@@ -1,7 +1,14 @@
 // Pure helpers: reading a PC's /v1/status, the time-left words, pairing text. No DOM, so node --test covers them.
 
-const APPS = ["smu", "tabgod"];
-export const APP_NAMES = { smu: "SMU", tabgod: "TabGod" };
+const APPS = ["smu", "tabgod", "anyphone"];
+export const APP_NAMES = { smu: "SMU", tabgod: "TabGod", anyphone: "AnyPhone" };
+
+// Which app a PC's address belongs to when nothing else says: each app has its own port through `tailscale serve`
+// (PROTOCOL.md): TabGod 8443, AnyPhone 8444, SMU the plain https address.
+export function appFromUrl(url) {
+  const port = (/:(\d+)\/?$/.exec(typeof url === "string" ? url : "") || [])[1];
+  return port === "8443" ? "tabgod" : port === "8444" ? "anyphone" : "smu";
+}
 
 function str(v, max) {
   if (typeof v !== "string") return "";
@@ -244,7 +251,7 @@ export function reachText(device, okAt, now) {
 
 const APP_ORDER = (app) => (APPS.includes(app) ? APPS.indexOf(app) : APPS.length);
 
-// One card per PC: SMU and TabGod on one PC share its id and name, so each card is one machine.
+// One card per PC: the apps on one PC (SMU, TabGod, AnyPhone) share its id and name, so each card is one machine.
 // entries: [{ key, app, pcId, device, status | null, error, fetchedAt, okAt, fresh }]; `fresh` false means the
 // status is the one kept from before (the PC hasn't answered since the app opened).
 // Each app on a PC: { key, app, state, rows, left, okAt, fresh }, state "ok" | "offline" | "token" | "error" |
@@ -341,7 +348,7 @@ export function whatToDo(app, task, device) {
   if (task.detail && task.detail.whatToDo) return task.detail.whatToDo;
   const on = device || "the PC";
   if (app === "tabgod") return `Open TabGod on ${on}, the window was left for you on that profile.`;
-  if (app !== "smu") return `Open the app on ${on} to see what it needs.`;
+  if (app !== "smu") return `Open ${APP_NAMES[app] || "the app"} on ${on} to see what it needs.`;
   switch (kindOf(app, task)) {
     case "attention":
       return `On ${on}, open SMU, press Show SMU, do the step yourself, then press Carry on.`;

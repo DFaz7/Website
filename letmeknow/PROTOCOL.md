@@ -13,6 +13,15 @@ show their status and get alerts. `dev/mock_pc.py` implements all of it with fak
 | ------ | ------------------ | ------------------------------------------------ |
 | SMU    | `127.0.0.1:8791`   | `https://<machine>.<tailnet>.ts.net` (port 443)  |
 | TabGod | `127.0.0.1:8792`   | `https://<machine>.<tailnet>.ts.net:8443`        |
+| AnyPhone | its own service, `127.0.0.1:8787` | `https://<machine>.<tailnet>.ts.net:8444` |
+
+- AnyPhone (`"app":"anyphone"`) answers the `/v1/` endpoints from its own service, on the same address as its own
+  screen. A Let Me Know token opens only `/v1/`, never AnyPhone's controls. It takes no answers
+  (`POST /v1/answer` is 404) and sends no `quefix`. Its tasks are runs ("Send run", "Receive run"):
+  `per_person_seconds` is the time per SIM or text, and the phone labels it "Per item". It leaves `learned` out
+  until it has a real estimate (`false` reads "learning the form" on the phone, which is SMU's wording). No text
+  it sends may hold a phone number, a SIM number, a contact name or message text.
+- The phone tells the apps apart by `app`; when a PC does not say, by the port: 8443 TabGod, 8444 AnyPhone, else SMU.
 
 - Plain HTTP on 127.0.0.1 only. `tailscale serve --bg --https=443 http://127.0.0.1:8791` (TabGod: `--https=8443`
   and `8792`) gives it HTTPS inside the tailnet. Never Funnel. The app may run that command itself at start when

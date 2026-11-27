@@ -1,4 +1,4 @@
-// Let Me Know: the status of SMU and TabGod on each paired PC, and alerts when one needs you.
+// Let Me Know: the status of SMU, TabGod and AnyPhone on each paired PC, and alerts when one needs you.
 import * as api from "./lib/api.mjs";
 import * as nav from "./lib/nav.mjs";
 import * as push from "./lib/push.mjs";
@@ -8,12 +8,12 @@ import { answerFromParams, answerView, resultOf } from "./lib/answer.mjs";
 import { patchChildren } from "./lib/patch.mjs";
 import { startScan } from "./lib/scan.mjs";
 import {
-  APP_NAMES, GROUP_LABELS, agoText, appNote, buildGroups, guessDeviceName, needsYouCount, normalizeAddress,
+  APP_NAMES, GROUP_LABELS, agoText, appFromUrl, appNote, buildGroups, guessDeviceName, needsYouCount, normalizeAddress,
   normalizeCode, normalizeStatus, outOfOrderRow, pairText, parsePairing, perPersonText, profileNumber, quefixLine,
   reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.2.1";
+export const VERSION = "2.3.0";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -116,6 +116,9 @@ const GLYPH = {
   smu: ["M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1z", "M14.5 6.5l3 3"],
   tabgod: ["M3 9.5A2.5 2.5 0 0 1 5.5 7h13A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z",
     "M3 12h18M8 7V5.5A1.5 1.5 0 0 1 9.5 4h5A1.5 1.5 0 0 1 16 5.5V7"],
+  // AnyPhone's mark in line form: a phone with another fanned out behind it.
+  anyphone: ["M11 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M12.5 17h2",
+    "M6.6 6.5 4.4 16.6a2 2 0 0 0 1.5 2.4l1.1.2"],
 };
 const PC_GLYPH = ["M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 14.5z",
   "M9 20h6M12 16v4"];
@@ -123,7 +126,7 @@ const CHEVRON = ["M9 5l7 7-7 7"];
 const BELL = ["M6 9a6 6 0 1 1 12 0c0 4.5 1.8 6.3 2.5 7H3.5C4.2 15.3 6 13.5 6 9z", "M10 19.5a2 2 0 0 0 4 0"];
 const SHARE = ["M12 3v12", "M8 7l4-4 4 4", "M6 11H5v9h14v-9h-1"];
 
-// The app's badge: its own colour and glyph, so SMU and TabGod tell apart at a glance.
+// The app's badge: its own colour and glyph, so SMU, TabGod and AnyPhone tell apart at a glance.
 function appBadge(app) {
   const b = el("span", `app-badge app-${APP_NAMES[app] ? app : "other"}`);
   b.append(svg(GLYPH[app] || []), el("span", null, APP_NAMES[app] || "App"));
@@ -508,9 +511,10 @@ function renderDetail() {
   }
   prog.append(tiles, progressBar(t));
   const rt = rowTime(t, now, l.fetchedAt);
-  prog.append(factRow("Time left", rt.left ? (rt.left === "learning the form" ? rt.left : `about ${rt.left}`) : t.left === 0 ? "none: everyone is done" : "not known yet"));
+  prog.append(factRow("Time left", rt.left ? (rt.left === "learning the form" ? rt.left : `about ${rt.left}`) : t.left === 0 ? (pc.app === "anyphone" ? "none: all done" : "none: everyone is done") : "not known yet"));
   if (rt.by) prog.append(factRow("Finish", rt.by.replace(/^done by /, "about ")));
-  prog.append(factRow("Per person", t.perPersonSeconds != null ? `about ${perPersonText(t.perPersonSeconds)}` : "not known yet"));
+  // AnyPhone counts SIMs and texts, not people.
+  prog.append(factRow(pc.app === "anyphone" ? "Per item" : "Per person", t.perPersonSeconds != null ? `about ${perPersonText(t.perPersonSeconds)}` : "not known yet"));
   nodes.push(prog);
 
   nodes.push(group("Recent problems"));
@@ -1026,7 +1030,7 @@ async function openAdd(push = true, back = false) {
   message("");
   $("add-tip").hidden = supported !== "install";
   addStep("scan-step");
-  $("scan-note").textContent = "Point the camera at the QR code in SMU or TabGod: Settings, Pair a phone.";
+  $("scan-note").textContent = "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone.";
   const run = ++scanRun;
   // The camera can take a moment to start (or fail): by then the sheet may be closed or on another step.
   const current = () => run === scanRun && !$("add").hidden && !$("scan-step").hidden;
@@ -1034,7 +1038,7 @@ async function openAdd(push = true, back = false) {
     const s = await startScan($("scan-video"), (text) => {
       const p = parsePairing(text);
       if (!p) {
-        $("scan-note").textContent = "That isn't a Let Me Know code. Use the QR code in SMU or TabGod's Settings.";
+        $("scan-note").textContent = "That isn't a Let Me Know code. Use the QR code in the Settings of SMU, TabGod or AnyPhone.";
         return false;
       }
       confirmPair(p);
@@ -1071,7 +1075,7 @@ function confirmPair(p) {
   scanned = p;
   const who = $("confirm-who");
   const line = el("div", "detail-line");
-  line.append(appBadge(p.app || (/:8443$/.test(p.url) ? "tabgod" : "smu")), el("span", "detail-device", p.name || "This PC"));
+  line.append(appBadge(p.app || appFromUrl(p.url)), el("span", "detail-device", p.name || "This PC"));
   who.replaceChildren(line, el("span", "sub", p.url.replace(/^https?:\/\//, "")));
   message("");
   $("confirm-btn").dataset.label = p.name ? `Pair with ${p.name}` : "Pair";
@@ -1105,7 +1109,7 @@ async function doPair(p, start) {
   try {
     const r = await api.pair(p.url, p.code, state.deviceName);
     if (!r || typeof r.token !== "string" || !r.token) throw new api.ApiError("http", 200);
-    const app = APP_NAMES[r.app] ? r.app : p.app || (/:8443$/.test(p.url) ? "tabgod" : "smu");
+    const app = APP_NAMES[r.app] ? r.app : p.app || appFromUrl(p.url);
     const vapid = typeof r.vapid_public_key === "string" ? r.vapid_public_key : "";
     const pc = {
       app, url: p.url, pc: (r.pc && r.pc.id) || p.pc || "", name: (r.pc && r.pc.name) || p.name || "",
@@ -1197,8 +1201,8 @@ function renderAlertSettings() {
   let note = "You get an alert when a PC needs you, or a run finishes or stops.";
   if (alertsNow === "off") btn.hidden = false;
   if (alertsNow === "on") test.hidden = false;
-  if (alertsNow === "nopc") note = "Pair SMU or TabGod first: alerts turn on as you pair.";
-  if (alertsNow === "nokey") note = "Your PCs don't send alerts yet. Update SMU or TabGod on them.";
+  if (alertsNow === "nopc") note = "Pair SMU, TabGod or AnyPhone first: alerts turn on as you pair.";
+  if (alertsNow === "nokey") note = "Your PCs don't send alerts yet. Update SMU, TabGod or AnyPhone on them.";
   if (alertsNow === "install") note = "In Safari tap Share, then Add to Home Screen, and open Let Me Know from there.";
   if (alertsNow === "blocked") note = ios() ? "Turn them on in Settings, Notifications, Let Me Know." : "Allow notifications for this site in the browser's settings.";
   const other = push.otherKeyPcs(state.pcs).map(pcName);

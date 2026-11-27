@@ -1,7 +1,7 @@
 {
   "name": "Let Me Know",
   "short_name": "Let Me Know",
-  "description": "Your SMU and TabGod status on each PC, with an alert when you're needed.",
+  "description": "Your SMU, TabGod and AnyPhone status on each PC, with an alert when you're needed.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

@@ -1,6 +1,6 @@
 // Let Me Know service worker: the app shell offline, updates, and alerts.
 // VERSION must match app.js; a change here is what makes phones pick up a new version.
-const VERSION = "2.2.1";
+const VERSION = "2.3.0";
 const CACHE = `lmk-${VERSION}`;
 const LOCAL = ["localhost", "127.0.0.1"].includes(self.location.hostname);
 const SHELL = [
@@ -78,7 +78,7 @@ function readPush(event) {
   }
 }
 
-const APP = { smu: "SMU", tabgod: "TabGod" };
+const APP = { smu: "SMU", tabgod: "TabGod", anyphone: "AnyPhone" };
 // A needs_you the PC can take an answer to shows these as the alert's buttons (where the browser shows buttons:
 // not on iPhone or iPad, where the app's own page for that alert has them). The same words as lib/answer.mjs.
 const ANSWER_LABELS = { skip: "Skip this person", do_it: "I'll do it", retry: "Retry" };
