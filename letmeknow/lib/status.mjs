@@ -102,7 +102,20 @@ export function normalizeStatus(raw) {
     device: { name: str(d.name, 40), id: str(d.id, 64), active: d.active === true },
     tasks,
     quefix: app === "tabgod" ? normalizeQuefix(r.quefix) : null,
+    // 1.2, all optional: the PC's alert key ("" = none; null when it doesn't say), its alert identity, and whether
+    // its went-quiet line to the watch service is up.
+    vapid: typeof r.vapid_public_key === "string" ? str(r.vapid_public_key, 200) : null,
+    identity: normalizeIdentity(r.identity),
+    watch: WATCH.includes(r.watch) ? r.watch : null,
   };
+}
+
+const WATCH = ["ready", "watching", "refused", "off"];
+
+// The PC's alert identity (PROTOCOL.md 1.2): { keyId, share, managed, others }, or null when missing or odd.
+export function normalizeIdentity(raw) {
+  if (!raw || typeof raw !== "object" || typeof raw.key_id !== "string" || !/^[0-9a-f]{16}$/.test(raw.key_id)) return null;
+  return { keyId: raw.key_id, share: raw.share === true, managed: raw.managed === true, others: count(raw.others) ?? 0 };
 }
 
 // ---------- QueFix (TabGod's window order, PROTOCOL.md) ----------

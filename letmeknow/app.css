@@ -284,7 +284,17 @@ svg { display: block; }
 .empty h2 { margin: 4px 0 0; font-size: 22px; letter-spacing: -.01em; }
 .empty > p { margin: 0; color: var(--muted); max-width: 340px; line-height: 1.45; }
 .empty .steps { text-align: left; width: 100%; max-width: 380px; padding: 14px; border-radius: var(--radius-in); background: var(--card-2); }
-.empty .btn { margin-top: 4px; }
+.empty .btn.big { margin-top: 4px; }
+/* The first-run card: Tailscale on both, the same account, then pair; notes for this kind of phone; the guide */
+.setup-steps li .btn { display: flex; width: max-content; margin-top: 8px; }
+.setup-steps a:not(.btn) { color: var(--accent); }
+.empty > .setup-later { color: var(--text); font-weight: 600; }
+.empty > .setup-note { max-width: 380px; font-size: 14px; }
+.setup-help {
+  display: grid; justify-items: center; gap: 2px; min-height: 44px; padding: 6px 12px; color: var(--accent);
+  font-size: 16px; font-weight: 650; text-decoration: none;
+}
+.setup-help span { font-size: 13px; font-weight: 400; color: var(--muted); }
 
 /* Buttons */
 .btn {
@@ -366,6 +376,8 @@ svg { display: block; }
 .muted { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.4; }
 .msg { margin: 0; padding: 12px 14px; border-radius: 14px; background: var(--red-soft); color: var(--red); font-weight: 500; line-height: 1.4; }
 .msg.ok { background: var(--green-soft); color: var(--green); }
+.msg.warn { background: var(--amber-soft); color: var(--amber); }
+.foot.warn { color: var(--amber); white-space: pre-line; }
 .tip { margin: 0; padding: 12px 14px; border-radius: 14px; background: var(--amber-soft); color: var(--text); font-size: 14px; line-height: 1.45; }
 
 .confirm { padding: var(--pad); display: grid; gap: 12px; }

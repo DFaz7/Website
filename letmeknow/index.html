@@ -35,7 +35,7 @@
       <p class="summary" id="summary" hidden></p>
     </div>
     <div class="top-actions">
-      <button type="button" class="icon-btn" id="open-add" aria-label="Add an app">
+      <button type="button" class="icon-btn" id="open-add" aria-label="Add a PC">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
       <button type="button" class="icon-btn" id="open-settings" aria-label="Settings">
@@ -51,7 +51,7 @@
 <section id="add" class="view sheet" hidden aria-labelledby="add-title">
   <header class="bar">
     <button type="button" class="link" data-close>Cancel</button>
-    <h2 id="add-title">Add an app</h2>
+    <h2 id="add-title">Add a PC</h2>
     <span class="bar-gap"></span>
   </header>
   <div class="sheet-body">
@@ -111,7 +111,8 @@
       <div class="row"><span id="push-state">Alerts are off</span><button type="button" class="btn small" id="push-btn" hidden>Turn on</button></div>
       <div class="row" id="test-row" hidden><span>Send a test alert</span><button type="button" class="btn small ghost" id="test-btn">Send</button></div>
     </div>
-    <p class="foot" id="push-foot">You get an alert when a PC needs you, or a run finishes or stops.</p>
+    <p class="foot" id="push-foot">You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.</p>
+    <p class="foot warn" id="push-key" hidden></p>
 
     <h3 class="group">Look</h3>
     <div class="card">
@@ -144,12 +145,21 @@
   <div class="empty card">
     <img src="icons/icon-192.png" alt="" width="72" height="72">
     <h2>No PCs yet</h2>
-    <p>Pair Let Me Know with SMU, TabGod or AnyPhone on your PC to see its status here and get alerts.</p>
-    <ol class="steps">
-      <li>On the PC, open SMU, TabGod or AnyPhone, then <b>Settings</b>, <b>Pair a phone</b>.</li>
-      <li>Here, tap <b>Add a PC</b> and point the camera at the QR code.</li>
+    <p>See SMU, TabGod and AnyPhone on your PCs here, and get an alert when one needs you.</p>
+    <p class="setup-later" data-install-only>Add Let Me Know to your Home Screen first, as shown above, then set it up there.</p>
+    <ol class="steps setup-steps" data-setup>
+      <li>Install <b>Tailscale</b> on the PC and on this <span data-here>phone</span>.
+        <a class="btn small ghost" data-link="tailscale" target="_blank" rel="noopener">Get Tailscale</a></li>
+      <li>Sign in to Tailscale with the <b>same account</b> on both and leave it on. In Tailscale's
+        <a data-link="dns" target="_blank" rel="noopener">admin console</a>, DNS, turn on <b>HTTPS Certificates</b>.</li>
+      <li>On the PC, open SMU, TabGod or AnyPhone, then <b>Settings</b>, <b>Pair a phone</b>. Here, tap
+        <b>Add a PC</b> and point the camera at the QR code.</li>
     </ol>
-    <button type="button" class="btn wide big" data-add>Add a PC</button>
+    <button type="button" class="btn wide big" data-add data-setup>Add a PC</button>
+    <p class="setup-note" data-setup data-only="android">On Android, add it to your Home screen: Chrome menu <b>⋮</b>, then <b>Add to Home screen</b>.</p>
+    <p class="setup-note" data-setup data-only="ios">iPhone and iPad run one VPN at a time: keep Tailscale's on.</p>
+    <p class="setup-note" data-setup>Let Me Know refreshes only while it's open. Alerts arrive anyway.</p>
+    <a class="setup-help" data-setup data-link="guide" target="_blank" rel="noopener">Setup help<span>Opens the setup guide, which asks for the downloads password</span></a>
   </div>
 </template>
 </body>
