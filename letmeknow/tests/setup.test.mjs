@@ -72,7 +72,11 @@ test("the app asks /v1/hello (no token) when a status or pairing gets no answer,
   const js = read("../app.js");
   assert.match(js, /await api\.hello\(p\.url\)/);
   assert.match(js, /e\.kind === "offline" \? await pairReach\(p\.url\)/);
-  assert.match(js, /setup\.reachHint\(reachWhy\.get\(a\.key\)/);
+  assert.match(js, /const why = a\.state === "offline" \? reachWhy\.get\(a\.key\) : "";/);
+  assert.match(js, /setup\.reachHint\(why, \{ device: g\.name/);
+  // no network and Tailscale off are said once, not on every card; a PC whose app is the problem isn't "Can't reach"
+  assert.match(js, /\["network", "tailscale"\]\.includes\(why\) && saidOnce\.has\(why\)/);
+  assert.match(js, /pcAnswers \? "Not answering"/);
   assert.match(js, /code: "That PC answers, but the code didn't work/);
   assert.match(js, /answers, but no longer knows this device/);
 });

@@ -32,6 +32,7 @@ let lastRefresh = 0; // when every PC was last asked
 let rowsById = new Map(); // task row id -> row, for the countdowns between refreshes
 let otherKeys = new Set(); // PCs whose alert key isn't this device's (their alerts can't reach it)
 let reachWhy = new Map(); // pc key -> why it can't be reached (lib/setup.mjs reachCauses), once /v1/hello has said
+let saidOnce = new Set(); // reasons already said on a card in this drawing of the list
 let lastNeeds = 0;
 const platform = setup.platformOf(navigator.userAgent, navigator.maxTouchPoints || 0);
 const wide = matchMedia("(min-width: 760px)"); // two columns of cards (app.css)
@@ -232,8 +233,10 @@ function appSection(g, a, now) {
   if (!a.rows.length || problem) line.append(el("span", problem ? "app-note warn" : "app-note", note));
   sec.append(line);
   // What to do about it, in a line under the app: why it can't be reached, once the PCs' /v1/hello has said.
-  if (a.state === "offline") {
-    sec.append(el("p", "app-hint", setup.reachHint(reachWhy.get(a.key), { device: g.name, app: a.app, here: hereWords() })));
+  // No network or Tailscale off here is the same for every PC: said once, on the first card it applies to.
+  if (a.state === "offline" && !(["network", "tailscale"].includes(why) && saidOnce.has(why))) {
+    saidOnce.add(why);
+    sec.append(el("p", "app-hint", setup.reachHint(why, { device: g.name, app: a.app, here: hereWords() })));
   }
   if (a.state === "token") sec.append(el("p", "app-hint", `${g.name} answers, but no longer knows this device. On ${g.name}, open ${APP_NAMES[a.app] || "the app"}'s Settings, Pair a phone, then tap Pair again here.`));
   if (otherKeys.has(a.key)) {
@@ -291,7 +294,10 @@ function pcCard(g, now) {
   const icon = el("span", "pc-icon");
   icon.append(svg(PC_GLYPH));
   const name = el("h2", "pc-name", g.name || "PC");
-  const label = g.state === "needs" && g.needs > 1 ? `${g.needs} need you` : GROUP_LABELS[g.state];
+  // The PC itself answers (/v1/hello, or another app on it): it is reached, its app just isn't answering.
+  const pcAnswers = g.state === "offline" && g.apps.filter((a) => a.state === "offline")
+    .every((a) => ["app", "slow"].includes(reachWhy.get(a.key)));
+  const label = g.state === "needs" && g.needs > 1 ? `${g.needs} need you` : pcAnswers ? "Not answering" : GROUP_LABELS[g.state];
   head.append(icon, name, el("span", `pill ${CHIP[g.state]}`.trim(), label));
   card.setAttribute("aria-label", `${g.name}: ${label}`);
   card.append(head);
@@ -319,6 +325,7 @@ function renderList() {
   const list = $("list");
   const had = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.row : null;
   rowsById = new Map();
+  saidOnce = new Set();
   const now = Date.now();
   if (!state.pcs.length) {
     list.replaceChildren(emptyState());

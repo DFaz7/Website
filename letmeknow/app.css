@@ -243,7 +243,7 @@ svg { display: block; }
 
 .app-badge {
   flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px 0 8px;
-  border-radius: 8px; font-size: 13px; font-weight: 700; letter-spacing: .01em;
+  border-radius: 8px; font-size: 13px; font-weight: 700; letter-spacing: .01em; white-space: nowrap;
 }
 .app-badge svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
 .app-smu { background: var(--smu-soft); color: var(--smu); }
@@ -353,7 +353,8 @@ svg { display: block; }
 .pc-list-head { justify-content: flex-start; gap: 10px; min-height: 52px; }
 .pc-list-head .row-name { font-size: 17px; font-weight: 700; }
 /* One row per app: its badge with the address under it (wrapping inside its column), the buttons beside them */
-.pc-row { border-top: 0 !important; padding-top: 2px; padding-bottom: 12px; }
+.pc-row { flex-wrap: wrap; row-gap: 8px; border-top: 0 !important; padding-top: 2px; padding-bottom: 12px; }
+.pc-row .row-actions { margin-left: auto; }
 .pc-row .row-text { flex: 1 1 auto; gap: 4px; justify-items: start; }
 .pc-row .row-text .sub { margin: 0; white-space: normal; overflow-wrap: anywhere; }
 .pc-row .row-actions .btn { padding: 0 12px; }
@@ -470,6 +471,12 @@ svg { display: block; }
 @media (min-width: 700px) {
   :root { --pad: 20px; --gap: 16px; }
   .top h1 { font-size: 34px; }
+}
+
+/* The smallest phones (320-359 px): the buttons beside each paired app a little narrower, so the row stays one row */
+@media (max-width: 359px) {
+  .pc-row .row-actions { gap: 6px; }
+  .pc-row .row-actions .btn { padding: 0 8px; font-size: 14px; }
 }
 
 /* A long task name gets a third line where the phone is wide enough to read it */

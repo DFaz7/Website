@@ -75,7 +75,7 @@ address { font-style: normal; }
 
 nav { display: flex; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; }
 /* Every nav target is at least 44 px tall */
-.nav-link, .nav-pill { display: inline-flex; align-items: center; min-height: 44px; }
+.nav-link, .nav-pill { display: inline-block; min-height: 44px; line-height: 28px; }
 .nav-link { padding: 8px 12px; border-radius: 999px; color: var(--muted); text-decoration: none; transition: color .15s, background .15s; }
 .nav-link:hover { color: var(--text); background: var(--accent-soft); }
 .nav-link.is-active { color: var(--text); background: var(--accent-soft); }
