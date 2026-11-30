@@ -355,7 +355,8 @@ svg { display: block; }
 /* One row per app: its badge with the address under it (wrapping inside its column), the buttons beside them */
 .pc-row { flex-wrap: wrap; row-gap: 8px; border-top: 0 !important; padding-top: 2px; padding-bottom: 12px; }
 .pc-row .row-actions { margin-left: auto; }
-.pc-row .row-text { flex: 1 1 auto; gap: 4px; justify-items: start; }
+/* A small basis, so the buttons drop under the text only when the badge itself can't fit beside them */
+.pc-row .row-text { flex: 1 1 100px; min-width: min-content; gap: 4px; justify-items: start; }
 .pc-row .row-text .sub { margin: 0; white-space: normal; overflow-wrap: anywhere; }
 .pc-row .row-actions .btn { padding: 0 12px; }
 .about { text-align: center; font-size: 13px; color: var(--muted); margin: 16px 0 0; }
