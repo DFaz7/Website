@@ -77,8 +77,8 @@ Errors: 400 `{"error":"bad request"}`, 403 `{"error":"code"}` (wrong, used or ex
 409 `{"error":"full"}`.
 - (1.2) `vapid_public_key` may be `""` when the PC has no alert key (it then sends no alerts).
 - (1.2) `identity` (optional): this PC's alert identity. `key_id`: the first 16 hex characters of sha256 over the 65
-  raw public-key bytes. `share`: this PC serves `/v1/identity/*` (false until those are built). `managed`: the key is
-  set by the PC's owner layout and is never replaced from a phone. `others`: paired devices other than the caller that
+  raw public-key bytes. `share`: this PC serves `/v1/identity/*` (false until those are built). `managed`: this PC holds the
+  publisher's shared key (see Push), which is never replaced from a phone. `others`: paired devices other than the caller that
   hold a push subscription.
 
 Pairing codes: the PC's Settings "Pair a phone" makes a new code each time it opens: 8 characters from
@@ -240,21 +240,19 @@ masks email and IP patterns again as a second guard, but the PC's rule is what k
 - Key: **one P-256 pair per PC, shared by every app on it** (a phone's one push subscription is bound to one key;
   `subscribe()` with another key fails, so a phone gets alerts only from the PCs that share its key). PKCS#8 PEM,
   never committed, logged or printed. Where it lives, the same rule in every app:
-  - Owner layout, when `%LOCALAPPDATA%\DMF\this-pc.json` says `"owner": true`, or
-    `%LOCALAPPDATA%\LetMeKnow-signing\vapid_private.pem` exists, or a `Signing Keys` folder exists on a candidate
-    Desktop: `%LOCALAPPDATA%\LetMeKnow-signing\vapid_private.pem` plus its safety copy in that `Signing Keys` folder
-    (`LetMeKnow\vapid_private.pem` + `SOURCE.txt`). On start: if one side is missing copy it from the other; if both
-    are missing make it once (and write both); if they differ, stop pushing and say so in Settings.
-  - Otherwise: `%LOCALAPPDATA%\LetMeKnow\vapid_private.pem`, made by whichever app starts first with exclusive
-    create (the loser of a race reads the winner's file), and `identity.json` beside it
+  - `%LOCALAPPDATA%\LetMeKnow\vapid_private.pem`, made by whichever app runs first on the PC with exclusive create
+    (the loser of a race reads the winner's file) and shared by every app on that PC, with `identity.json` beside it
     (`{"v":1,"key_id","public_key","made_at","made_by","source","from","changed_at"}`, advisory: the PEM is the
-    truth). A second app on the same PC reads the same file.
+    truth).
+  - The one exception: a PC that holds the publisher's shared key (its public half is built into the apps) keeps
+    using that key from its own folder. Nothing else decides it: no marker file, folder name or hardware.
   - Every app re-checks the PEM's public key every 30 s and before each push. On a change it reloads, sets every
     stored subscription to null (pairings stay) and reconnects its watch line.
 - Headers: `TTL: 3600` (needs_you), `600` (queue: a near-front alert older than 10 minutes is stale) or `86400`
   (others), `Urgency: high` for needs_you, queue and a
-  went-quiet stop (`kind: "stopped"`, `reason: "quiet"`) else `normal`, `Topic: <app>-<task id>`
-  (`tabgod-qf-near` for queue; newest replaces an undelivered older one; Topic allows only URL-safe base64
+  went-quiet stop (`kind: "stopped"`, `reason: "quiet"`) else `normal`, `Topic: <app>-<task id>`, or
+  `<app>-<task id>-stop` for `failed` and `stopped` (so a stop alert replaces an earlier stop alert for that task, not
+  its other alerts; any app may use either form) (`tabgod-qf-near` for queue; newest replaces an undelivered older one; Topic allows only URL-safe base64
   characters, at most 32).
 - Payload (JSON, UTF-8, under 1 KB):
 ```json
