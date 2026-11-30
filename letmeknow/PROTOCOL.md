@@ -29,7 +29,7 @@ show their status and get alerts. `dev/mock_pc.py` implements all of it with fak
 - Plain HTTP on 127.0.0.1 only. `tailscale serve --bg --https=443 http://127.0.0.1:8791` (TabGod: `--https=8443`
   and `8792`) gives it HTTPS inside the tailnet. Never Funnel. The app may run that command itself at start when
   `tailscale` is on PATH and the serve config is missing; `tailscale serve status --json` shows what is set.
-- This is **not** SMU's IWM link (that one refuses any request with `Origin`/`Sec-Fetch-*` on purpose): a separate
+- This is **not** SMU's link to It Wasn't Me (IWM; that one refuses any request with `Origin`/`Sec-Fetch-*` on purpose): a separate
   listener, only the endpoints below, JSON in and out, bodies at most 16 KB, `Cache-Control: no-store` on every
   answer.
 - The PC's base URL is `https://` + Tailscale's MagicDNS name for this machine (`tailscale status --json` ->
@@ -69,7 +69,7 @@ Request `{"code":"K7Q2-9XMP","device_name":"iPhone"}`. The code is matched case-
 `O`->`0`, `I`/`L`->`1` normalised. Answer 200:
 ```json
 {"token":"<base64url>","device_id":"d_3f9a1c","app":"smu",
- "pc":{"id":"<16 hex, same as /v1/status device.id>","name":"ZBook"},
+ "pc":{"id":"<16 hex, same as /v1/status device.id>","name":"Office PC"},
  "vapid_public_key":"<base64url, uncompressed P-256 point, 65 bytes>",
  "identity":{"key_id":"<16 hex>","share":false,"managed":false,"others":0}}
 ```
@@ -85,9 +85,9 @@ Pairing codes: the PC's Settings "Pair a phone" makes a new code each time it op
 `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, shown `XXXX-XXXX`, one use, valid 10 minutes, dead after 5 wrong tries.
 The Settings screen shows a QR whose text is exactly:
 ```json
-{"lmk":1,"app":"smu","url":"https://zbook.tail1234.ts.net","pc":"<pc id>","name":"ZBook","code":"K7Q2-9XMP"}
+{"lmk":1,"app":"smu","url":"https://my-pc.tail1234.ts.net","pc":"<pc id>","name":"Office PC","code":"K7Q2-9XMP"}
 ```
-and under it, for typing: the address (`zbook.tail1234.ts.net`, or `...:8443` for TabGod) and the code.
+and under it, for typing: the address (`my-pc.tail1234.ts.net`, or `...:8443` for TabGod) and the code.
 `device_name`: 1-40 characters, trimmed; the PC keeps it as a label only.
 
 ### `PUT /v1/devices/me`
@@ -124,7 +124,7 @@ suspended mid-call) it asks again later with the old token, so the PC must keep 
 SMU's existing `status_view()` plus `"app"` and `"protocol"`:
 ```json
 {"app":"smu","protocol":1,
- "device":{"name":"ZBook","id":"a1b2c3d4e5f60718","active":true},
+ "device":{"name":"Office PC","id":"a1b2c3d4e5f60718","active":true},
  "tasks":[{"id":"t1","name":"Gym list","done":12,"failed":1,"left":30,"running":true,
            "needs_you":false,"needs_you_reason":null,"learned":true,
            "per_person_seconds":95,"gap_seconds":20,"eta_seconds":2830,"eta_at":"2026-11-01T00:58:10+00:00"}]}
@@ -138,7 +138,7 @@ SMU's existing `status_view()` plus `"app"` and `"protocol"`:
   subscription again if that key is the phone's alert key (a PC drops its subscriptions when its key changes).
 - TabGod answers the same shape with `"app":"tabgod"`; fields it has no meaning for are `null` or left out.
 - The app ignores unknown fields and treats a missing one as unknown; new fields can be added at any time.
-- `needs_you_reason`: a few words (e.g. "A question", "Needs attention", IWM's notice sentence). Never a
+- `needs_you_reason`: a few words (e.g. "A question", "Needs attention", It Wasn't Me's notice sentence). Never a
   person's value.
 
 #### Optional `detail` per task (for the phone's detail view)
@@ -146,15 +146,15 @@ SMU's existing `status_view()` plus `"app"` and `"protocol"`:
 ```json
 "detail": {"kind": "attention", "step": "Date of birth", "page": "Step 2 of 4",
            "since": "2026-11-01T02:41:00+00:00",
-           "what_to_do": "On ZBook, open SMU, press Show SMU, do the step yourself, then press Carry on.",
+           "what_to_do": "On Office PC, open SMU, press Show SMU, do the step yourself, then press Carry on.",
            "recent": [{"at": "2026-11-01T02:30:12+00:00", "result": "failed",
                        "reason": "The form said the email is already in use"}]}
 ```
 - Every key is optional; send `detail` whenever there is something in it (also on running tasks without a wait,
   for `recent`). The phone shows what is there and falls back to its own words for the rest.
 - `kind`: what the wait is. `attention` (stuck on a step, Show SMU), `question` (SMU asks something),
-  `email_check` ("Is this the form's email?"), `watching` (the owner fills while SMU watches), `finish` (the owner's
-  own sign-up to finish), `iwm` (IWM's own notice), `stuck` (TabGod left a profile window for the owner). Lower
+  `email_check` ("Is this the form's email?"), `watching` (the user fills while SMU watches), `finish` (the user's
+  own sign-up to finish), `iwm` (It Wasn't Me's own notice), `stuck` (TabGod left a profile window for the user). Lower
   case letters and `_`, at most 24; new kinds may be added (the phone shows the reason and a generic step).
 - `step`: the label of the field or step it's stuck on (at most 80 characters). `page`: the page title, or
   "step n of m" (at most 80). `since`: ISO 8601 with offset, when the wait began.
@@ -170,7 +170,7 @@ SMU's existing `status_view()` plus `"app"` and `"protocol"`:
 Answers the PC's open question from the phone, exactly as pressing that button on the PC. Request
 `{"question": "q_3f9a1c2b7d4e", "answer": "skip"}`.
 - `answer`: `skip` (Skip this person: that person is marked failed and the run goes on), `do_it` (I'll do it: the PC
-  waits for the owner to do the step at the PC) or `retry` (the PC tries that step again by itself). A question
+  waits for the user to do the step at the PC) or `retry` (the PC tries that step again by itself). A question
   lists the ones it takes; `retry` only where the wait has a try-again of its own. An alert's buttons keep the
   question's order; the task's page always shows I'll do it first, then Retry, then Skip this person last.
 - `question`: `q_` and 4 to 40 of `0-9 A-Z a-z _ -` (SMU: `q_` + 12 hex). A new id for each wait, even the same
@@ -219,7 +219,7 @@ TabGod's window order check (QueFix), for `"app":"tabgod"` only (the phone ignor
 - Push: a QueFix problem is a `needs_you` push with `"task":"quefix"`, `"task_name":"QueFix"`,
   body `"QueFix: 7 should be before 3"`; tapping it opens the QueFix list.
 - Push: profiles that newly crossed into near the front send one `queue` push per scan (see Push), e.g. title
-  `"Profile 10 is near the front"`, body `"Queue 842 · QueFix on Mini 1"`, or for several: title
+  `"Profile 10 is near the front"`, body `"Queue 842 · QueFix on Farm PC"`, or for several: title
   `"3 profiles near the front"`, body `"10: 842 · 7: 93% · 3: 990"`; tapping it opens the QueFix list.
 
 #### Privacy rule for every text field (`needs_you_reason`, `detail.*`, `quefix.rows[].name`)
@@ -258,8 +258,8 @@ masks email and IP patterns again as a second guard, but the PC's rule is what k
   characters, at most 32).
 - Payload (JSON, UTF-8, under 1 KB):
 ```json
-{"v":1,"app":"smu","kind":"needs_you","pc":"a1b2c3d4e5f60718","pc_name":"ZBook",
- "task":"t1","task_name":"Gym list","title":"ZBook needs you","body":"Gym list: A question",
+{"v":1,"app":"smu","kind":"needs_you","pc":"a1b2c3d4e5f60718","pc_name":"Office PC",
+ "task":"t1","task_name":"Gym list","title":"Office PC needs you","body":"Gym list: A question",
  "at":"2026-11-01T00:12:31+00:00"}
 ```
   A `needs_you` the phone can answer (1.1) also carries `"question":"q_3f9a1c2b7d4e","answers":["skip","do_it"]`
@@ -269,8 +269,8 @@ masks email and IP patterns again as a second guard, but the PC's rule is what k
   `kind`: `needs_you` | `finished` | `failed` | `stopped` | `queue` | `test`. `queue` is TabGod's QueFix near-front
   alert (`"Topic":"tabgod-qf-near"`, no `task` needed: the phone opens the QueFix list). `title`/`body` are what the phone shows; the
   phone falls back to its own words when they are missing. Optional `reason`: `"quiet"` on a `stopped` push sent
-  when a PC went quiet mid-run (it may be off or crashed), e.g. title `ZBook went quiet`, body
-  `Gym list: no word from ZBook since 01:52 (it may be off or crashed)`; other reasons are ignored. (1.2) A went-quiet
+  when a PC went quiet mid-run (it may be off or crashed), e.g. title `Office PC went quiet`, body
+  `Gym list: no word from Office PC since 01:52 (it may be off or crashed)`; other reasons are ignored. (1.2) A went-quiet
   push also carries `"since":"<ISO 8601 UTC of the PC's last word>"`; when it reads as a time the phone writes the
   body itself, with that time on the phone's own clock (`<task>: no word from <PC> since 14:02 (it may be off or
   crashed)`), so the sender may leave the clock out. Tapping an alert opens the app on `pc` (and `task` when given).
@@ -279,8 +279,8 @@ masks email and IP patterns again as a second guard, but the PC's rule is what k
   - `finished`: a run ends with nobody left. Body `<task>: done - <done> done, <failed> failed`.
   - `failed`: a run ends on an error that stops it (not one person failing and the run going on). Body
     `<task>: stopped - <reason>`.
-  - `stopped`: the run stopped without the owner pressing Pause/Stop on that PC (e.g. the AI went away).
-  - Not on the owner's own Pause/Stop, not for each person done.
+  - `stopped`: the run stopped without the user pressing Pause/Stop on that PC (e.g. the AI went away).
+  - Not on the user's own Pause/Stop, not for each person done.
 - At most one push per task per 60 s. Inside the window keep only the newest event (needs_you beats the others) and
   send it when the window ends, if it still holds.
 - Push service answers: 201 ok; 404/410 drop that device's subscription (keep the pairing); 413 shorten the body;

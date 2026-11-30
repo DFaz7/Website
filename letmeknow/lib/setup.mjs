@@ -78,7 +78,7 @@ function cap(s) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-// Names as a list a person reads: "ZBook", "ZBook and Mini 1", "ZBook, Mini 1 and Mini 2".
+// Names as a list a person reads: "Office PC", "Office PC and Farm PC", "A, B and C".
 export function nameList(names) {
   const u = [...new Set(names.filter(Boolean))];
   return u.length < 2 ? u[0] || "" : `${u.slice(0, -1).join(", ")} and ${u[u.length - 1]}`;

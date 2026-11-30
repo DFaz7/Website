@@ -362,7 +362,7 @@ test("what to do: plain words naming the PC, for each app and kind", () => {
   const todo = (app, reason, device = "ZBook", detail) => S.whatToDo(app, one({ needs_you: true, needs_you_reason: reason, detail }), device);
   assert.equal(todo("smu", "Needs attention"), "On ZBook, open SMU, press Show SMU, do the step yourself, then press Carry on.");
   assert.equal(todo("smu", "A question"), "Answer SMU's question on ZBook.");
-  assert.equal(todo("smu", "IWM lost the page"), "Fix it in IWM on ZBook; SMU carries on when IWM moves on.");
+  assert.equal(todo("smu", "IWM lost the page"), "Fix it in It Wasn't Me on ZBook; SMU carries on when It Wasn't Me moves on.");
   assert.equal(todo("smu", "Is this the form's email?"), "On ZBook, open SMU and say whether this is the form's email.");
   assert.equal(todo("smu", "Finish your own sign-up"), "On ZBook, finish your own sign-up in the browser, then press I've finished in SMU.");
   assert.equal(todo("tabgod", "Both AIs couldn't do a step", "Mini 2"), "Open TabGod on Mini 2, the window was left for you on that profile.");

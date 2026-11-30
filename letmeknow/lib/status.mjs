@@ -257,7 +257,7 @@ const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric
 
 // ---------- The home screen: one card per PC ----------
 
-// "Can't reach ZBook · last known 3 min ago", or "· no answer yet" when it never answered.
+// "Can't reach Office PC · last known 3 min ago", or "· no answer yet" when it never answered.
 export function reachText(device, okAt, now) {
   return `Can't reach ${device || "the PC"} · ${okAt ? `last known ${agoText(now - okAt)}` : "no answer yet"}`;
 }
@@ -351,7 +351,7 @@ export const KIND_TITLES = {
   email_check: "Checking the form's email",
   watching: "Waiting for you to fill the form",
   finish: "Your own sign-up to finish",
-  iwm: "IWM needs you",
+  iwm: "It Wasn't Me needs you",
   stuck: "Stuck on a step",
 };
 
@@ -374,7 +374,7 @@ export function whatToDo(app, task, device) {
     case "finish":
       return `On ${on}, finish your own sign-up in the browser, then press I've finished in SMU.`;
     case "iwm":
-      return `Fix it in IWM on ${on}; SMU carries on when IWM moves on.`;
+      return `Fix it in It Wasn't Me on ${on}; SMU carries on when It Wasn't Me moves on.`;
     default:
       return `Open SMU on ${on} to see what it needs.`;
   }
@@ -437,7 +437,7 @@ export function normalizeCode(text) {
   return `${s.slice(0, 4)}-${s.slice(4)}`;
 }
 
-// A typed PC address as an https base URL. "zbook" alone uses the tailnet of a PC paired before ("tail1234.ts.net").
+// A typed PC address as an https base URL. "my-pc" alone uses the tailnet of a PC paired before ("tail1234.ts.net").
 // http is kept only for this computer itself (the test PC in dev/mock_pc.py).
 export function normalizeAddress(text, knownSuffix = "") {
   const raw = String(text || "").trim();
@@ -453,7 +453,7 @@ export function normalizeAddress(text, knownSuffix = "") {
   return `https://${host}${port && port !== "443" ? `:${port}` : ""}`;
 }
 
-// The tailnet part of a paired PC's address: "https://zbook.tail1234.ts.net" -> "tail1234.ts.net".
+// The tailnet part of a paired PC's address: "https://my-pc.tail1234.ts.net" -> "tail1234.ts.net".
 export function tailnetSuffix(url) {
   const m = /^https:\/\/[^./:]+\.([^/:]+\.ts\.net)(?::\d+)?$/i.exec(String(url || ""));
   return m ? m[1].toLowerCase() : "";
