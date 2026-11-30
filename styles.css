@@ -15,7 +15,8 @@
   --header: rgba(245, 245, 247, .72);
   --shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 12px 40px rgba(0, 0, 0, .06);
   --radius: 20px;
-  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  /* System fonts only (no web font to wait for): San Francisco on Apple, Segoe UI on Windows, Roboto on Android */
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -63,7 +64,7 @@ address { font-style: normal; }
   border-bottom: 1px solid var(--line);
 }
 .header-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 64px; }
-.brand { display: flex; align-items: center; gap: 11px; text-decoration: none; }
+.brand { display: flex; align-items: center; gap: 11px; min-height: 44px; min-width: 44px; text-decoration: none; }
 .brand-mark {
   width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
   background: var(--navy); color: #fff; font-weight: 700; font-size: 16px;
@@ -73,6 +74,8 @@ address { font-style: normal; }
 .brand-name small { display: block; margin-top: 3px; color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .12em; }
 
 nav { display: flex; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; }
+/* Every nav target is at least 44 px tall */
+.nav-link, .nav-pill { display: inline-block; min-height: 44px; line-height: 28px; }
 .nav-link { padding: 8px 12px; border-radius: 999px; color: var(--muted); text-decoration: none; transition: color .15s, background .15s; }
 .nav-link:hover { color: var(--text); background: var(--accent-soft); }
 .nav-link.is-active { color: var(--text); background: var(--accent-soft); }
@@ -149,6 +152,8 @@ h2 { margin: 0; font-size: clamp(32px, 4.5vw, 48px); line-height: 1.08; letter-s
 .details dt { color: var(--muted); font-size: 14px; }
 .details dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
 .details a { color: var(--text); text-decoration: none; }
+/* Links that stand on their own (not inside a sentence) are 44 px tap targets */
+.details dd > a, .facts a { display: inline-flex; align-items: center; min-height: 44px; margin: -10px 0; }
 .details a:hover { color: var(--accent); }
 .details .note { display: inline-block; margin-left: 10px; color: var(--accent); font-size: 13px; font-weight: 500; }
 .details .note:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -173,7 +178,7 @@ h2 { margin: 0; font-size: clamp(32px, 4.5vw, 48px); line-height: 1.08; letter-s
 .contact-email {
   display: inline-flex; gap: 10px; align-items: center; color: #fff; text-decoration: none;
   font-size: clamp(20px, 3vw, 30px); font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere;
-  border-bottom: 2px solid rgba(255, 255, 255, .3); padding-bottom: 4px; transition: border-color .15s;
+  border-bottom: 2px solid rgba(255, 255, 255, .3); padding-bottom: 4px; min-height: 44px; transition: border-color .15s;
 }
 .contact-email:hover { border-color: #fff; }
 .contact-side { display: grid; gap: 24px; justify-items: start; padding: 24px; border-radius: 18px; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .14); }
@@ -247,12 +252,15 @@ h3 { margin: 0; font-size: 18px; line-height: 1.3; letter-spacing: -.015em; font
 .footer { margin-top: 24px; border-top: 1px solid var(--line); background: var(--card); color: var(--muted); font-size: 14px; }
 .footer-cols { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 32px; padding: 56px 0 40px; }
 .footer-brand p { margin: 14px 0 0; max-width: 240px; }
-.footer h3 { margin-bottom: 12px; color: var(--text); font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
-.footer ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.footer h3 { margin-bottom: 4px; color: var(--text); font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
+.footer ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+/* Each line 44 px tall at least, so every link in it is an easy tap */
+.footer li { display: flex; align-items: center; min-height: 44px; }
 .footer a { text-decoration: none; }
+.footer li > a, .footer-bottom a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
 .footer a:hover { color: var(--text); }
 .footer .brand-name { color: var(--text); }
-.footer-bottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 20px 0 32px; border-top: 1px solid var(--line); font-size: 13px; }
+.footer-bottom { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0 22px; border-top: 1px solid var(--line); font-size: 13px; }
 .footer-bottom p { margin: 0; }
 
 /* Smaller screens */

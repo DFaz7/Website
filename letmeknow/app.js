@@ -2,6 +2,7 @@
 import * as api from "./lib/api.mjs";
 import * as nav from "./lib/nav.mjs";
 import * as push from "./lib/push.mjs";
+import * as setup from "./lib/setup.mjs";
 import * as store from "./lib/store.mjs";
 import * as tokens from "./lib/tokens.mjs";
 import { answerFromParams, answerView, resultOf } from "./lib/answer.mjs";
@@ -13,7 +14,7 @@ import {
   reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.3.1";
+export const VERSION = "2.4.0";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -30,7 +31,11 @@ let updating = false;
 let lastRefresh = 0; // when every PC was last asked
 let rowsById = new Map(); // task row id -> row, for the countdowns between refreshes
 let otherKeys = new Set(); // PCs whose alert key isn't this device's (their alerts can't reach it)
+let reachWhy = new Map(); // pc key -> why it can't be reached (lib/setup.mjs reachCauses), once /v1/hello has said
+let saidOnce = new Set(); // reasons already said on a card in this drawing of the list
 let lastNeeds = 0;
+const platform = setup.platformOf(navigator.userAgent, navigator.maxTouchPoints || 0);
+const wide = matchMedia("(min-width: 760px)"); // two columns of cards (app.css)
 const sent = new Map(); // "<pc key>/<task id>" -> the last answer sent for that task: { question, answer, state, text }
 
 // Alerts
@@ -42,6 +47,8 @@ const supported = push.support({
 });
 let alertsNow = "nopc"; // push.alertsState
 let alertError = ""; // "subscribe" when the browser refused
+let keysMoved = false; // a PC's /v1/status named another alert key: alerts are set up again after the refresh
+let keyChangedOn = ""; // the PC whose new key changed this device's alert key (it needs a Turn on alerts tap)
 let knownEndpoint = "";
 let lastSync = 0;
 let syncing = null;
@@ -97,6 +104,18 @@ function svg(paths, cls) {
 function pcName(pc) {
   const l = live.get(pc.key);
   return (l && l.status && l.status.device.name) || pc.name || pc.url.replace(/^https?:\/\//, "").split(".")[0];
+}
+
+// "this iPhone", "this iPad", "this Android phone" or "this device".
+function hereWords() {
+  const device = guessDeviceName(navigator.userAgent, navigator.maxTouchPoints || 0);
+  return device === "This device" ? "this device" : `this ${device}`;
+}
+
+// The PCs whose alerts reach this device: those with the alert key it subscribes with.
+function keyPcNames() {
+  const key = push.alertKey(state.pcs);
+  return state.pcs.filter((p) => p.vapid && push.keysEqual(p.vapid, key)).map(pcName);
 }
 
 // ---------- Theme ----------
@@ -206,12 +225,23 @@ function appSection(g, a, now) {
   const line = el("div", "app-line");
   line.append(appBadge(a.app));
   const problem = a.state === "offline" || a.state === "error" || a.state === "token";
-  if (!a.rows.length || problem) line.append(el("span", problem ? "app-note warn" : "app-note", appNote(a, g.name, now)));
+  const why = a.state === "offline" ? reachWhy.get(a.key) : "";
+  // The PC itself answers (its other app, or /v1/hello): it is this app that doesn't, not the PC.
+  const note = why === "app" || why === "slow"
+    ? `${APP_NAMES[a.app] || "The app"} isn't answering · ${a.okAt ? `last known ${agoText(now - a.okAt)}` : "no answer yet"}`
+    : appNote(a, g.name, now);
+  if (!a.rows.length || problem) line.append(el("span", problem ? "app-note warn" : "app-note", note));
   sec.append(line);
-  // What to do about it, in a line under the app.
-  if (a.state === "offline") sec.append(el("p", "app-hint", `Check that Tailscale is on, here and on ${g.name}, and that ${APP_NAMES[a.app] || "the app"} is open there.`));
-  if (a.state === "token") sec.append(el("p", "app-hint", `On ${g.name}, open ${APP_NAMES[a.app] || "the app"}'s Settings, Pair a phone, then tap Pair again here.`));
-  if (otherKeys.has(a.key)) sec.append(el("p", "app-hint warn", `Its alerts can't reach this device: ${g.name} uses a different alert key from your other PCs.`));
+  // What to do about it, in a line under the app: why it can't be reached, once the PCs' /v1/hello has said.
+  // No network or Tailscale off here is the same for every PC: said once, on the first card it applies to.
+  if (a.state === "offline" && !(["network", "tailscale"].includes(why) && saidOnce.has(why))) {
+    saidOnce.add(why);
+    sec.append(el("p", "app-hint", setup.reachHint(why, { device: g.name, app: a.app, here: hereWords() })));
+  }
+  if (a.state === "token") sec.append(el("p", "app-hint", `${g.name} answers, but no longer knows this device. On ${g.name}, open ${APP_NAMES[a.app] || "the app"}'s Settings, Pair a phone, then tap Pair again here.`));
+  if (otherKeys.has(a.key)) {
+    sec.append(el("p", "app-hint warn", `${g.name} uses a different alert key from ${setup.keyFrom(keyPcNames())}, so its alerts can't reach this device. Its status still shows here.`));
+  }
   if (a.state === "token") sec.append(button("Pair again", "btn small ghost fit", openAdd));
   for (const r of a.rows) {
     rowsById.set(r.id, r);
@@ -264,7 +294,10 @@ function pcCard(g, now) {
   const icon = el("span", "pc-icon");
   icon.append(svg(PC_GLYPH));
   const name = el("h2", "pc-name", g.name || "PC");
-  const label = g.state === "needs" && g.needs > 1 ? `${g.needs} need you` : GROUP_LABELS[g.state];
+  // The PC itself answers (/v1/hello, or another app on it): it is reached, its app just isn't answering.
+  const pcAnswers = g.state === "offline" && g.apps.filter((a) => a.state === "offline")
+    .every((a) => ["app", "slow"].includes(reachWhy.get(a.key)));
+  const label = g.state === "needs" && g.needs > 1 ? `${g.needs} need you` : pcAnswers ? "Not answering" : GROUP_LABELS[g.state];
   head.append(icon, name, el("span", `pill ${CHIP[g.state]}`.trim(), label));
   card.setAttribute("aria-label", `${g.name}: ${label}`);
   card.append(head);
@@ -272,9 +305,19 @@ function pcCard(g, now) {
   return card;
 }
 
+// The first-run card: Tailscale on the PC and here with the same account, then pair. In an iPhone/iPad Safari tab
+// only the Home Screen steps above it show, so nobody pairs in the tab (which keeps its own list and gets no alerts).
 function emptyState() {
   const node = $("empty-tpl").content.cloneNode(true);
   node.querySelector("[data-add]").addEventListener("click", openAdd);
+  const links = { tailscale: setup.TAILSCALE_DOWNLOAD, dns: setup.TAILSCALE_DNS, guide: setup.GUIDE_PHONE };
+  for (const a of node.querySelectorAll("[data-link]")) a.href = links[a.dataset.link];
+  const device = guessDeviceName(navigator.userAgent, navigator.maxTouchPoints || 0);
+  node.querySelector("[data-here]").textContent = device === "This device" ? "phone" : device;
+  for (const n of node.querySelectorAll("[data-only]")) n.hidden = n.dataset.only !== platform;
+  const install = supported === "install";
+  for (const n of node.querySelectorAll("[data-setup]")) if (install) n.hidden = true;
+  node.querySelector("[data-install-only]").hidden = !install;
   return node;
 }
 
@@ -282,6 +325,7 @@ function renderList() {
   const list = $("list");
   const had = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.row : null;
   rowsById = new Map();
+  saidOnce = new Set();
   const now = Date.now();
   if (!state.pcs.length) {
     list.replaceChildren(emptyState());
@@ -290,9 +334,26 @@ function renderList() {
     return;
   }
   otherKeys = new Set(push.otherKeyPcs(state.pcs).map((p) => p.key));
-  const nodes = buildGroups(entries(), now).map((g) => pcCard(g, now));
-  nodes.push(button("Add an app", "btn ghost wide add-more", openAdd));
-  list.replaceChildren(...nodes);
+  const cards = buildGroups(entries(), now).map((g) => pcCard(g, now));
+  const add = button("Add a PC", "btn ghost wide add-more", openAdd);
+  if (wide.matches && cards.length > 1) {
+    // Two columns, each card in the shorter one so far: no hole beside a tall card, and the first two cards (the
+    // most urgent) side by side at the top. Measured in the left column first; both columns are as wide.
+    const a = el("div", "list-col"), b = el("div", "list-col");
+    list.replaceChildren(a, b, add);
+    a.append(...cards);
+    const heights = cards.map((c) => c.offsetHeight);
+    let ha = 0, hb = 0;
+    cards.forEach((c, i) => {
+      if (ha <= hb) {
+        a.append(c);
+        ha += heights[i];
+      } else {
+        b.append(c);
+        hb += heights[i];
+      }
+    });
+  } else list.replaceChildren(...cards, add);
   $("summary").hidden = false;
   if (had) {
     const again = [...list.querySelectorAll("[data-row]")].find((n) => n.dataset.row === had);
@@ -367,7 +428,7 @@ function renderQuefix() {
   const nodes = [];
   const top = el("div", "card detail-top");
   const line = el("div", "detail-line");
-  line.append(appBadge(pc.app), el("span", "detail-device", device));
+  line.append(appBadge(pc.app)); // the PC's name is in the top bar
   const meta = el("div", "detail-meta");
   if (q.nearCount) meta.append(el("span", "pill near", `${q.nearCount} near front`));
   meta.append(el("span", q.inOrder ? "pill on" : "pill warn", q.inOrder ? "All in order" : `${q.outOfOrderCount || q.outOfOrder.length} out of order`));
@@ -452,9 +513,10 @@ function renderDetail() {
   }
   const device = pcName(pc);
 
+  // The PC's name is in the top bar (openDetail); here only the app's badge.
   const top = el("div", "card detail-top");
   const line = el("div", "detail-line");
-  line.append(appBadge(pc.app), el("span", "detail-device", device));
+  line.append(appBadge(pc.app));
   const st = taskState(t);
   const pill = el("span", t.needsYou ? "pill red" : t.running ? "pill on" : "pill", st);
   const name = el("h2", "detail-task", t.name);
@@ -511,7 +573,7 @@ function renderDetail() {
   }
   prog.append(tiles, progressBar(t));
   const rt = rowTime(t, now, l.fetchedAt);
-  prog.append(factRow("Time left", rt.left ? (rt.left === "learning the form" ? rt.left : `about ${rt.left}`) : t.left === 0 ? (pc.app === "anyphone" ? "none: all done" : "none: everyone is done") : "not known yet"));
+  prog.append(factRow("Time left", rt.left ? (rt.left === "learning the form" || /^under /.test(rt.left) ? rt.left : `about ${rt.left}`) : t.left === 0 ? (pc.app === "anyphone" ? "none: all done" : "none: everyone is done") : "not known yet"));
   if (rt.by) prog.append(factRow("Finish", rt.by.replace(/^done by /, "about ")));
   // AnyPhone counts SIMs and texts, not people.
   prog.append(factRow(pc.app === "anyphone" ? "Per item" : "Per person", t.perPersonSeconds != null ? `about ${perPersonText(t.perPersonSeconds)}` : "not known yet"));
@@ -739,6 +801,15 @@ async function fetchPc(pc) {
     const patch = {};
     if (status.device.name && status.device.name !== pc.name) patch.name = status.device.name;
     if (!pc.pc && status.device.id) patch.pc = status.device.id;
+    // A PC that says which alert key it signs with now (1.2): kept for it, and alerts set up again after this round.
+    const keyPatch = push.keyFromStatus(state.pcs, pc.key, raw);
+    if (keyPatch) {
+      const was = push.alertKey(state.pcs);
+      Object.assign(patch, keyPatch);
+      const now2 = push.alertKey(state.pcs.map((p) => (p.key === pc.key ? { ...p, ...keyPatch } : p)));
+      if (was && !push.keysEqual(was, now2)) keyChangedOn = pcName(pc);
+      keysMoved = true;
+    }
     if (Object.keys(patch).length) {
       state = store.updatePc(state, pc.key, patch);
       persist();
@@ -771,10 +842,54 @@ async function refresh() {
       lastRefresh = Date.now();
       persistLast();
       render();
-      if (alertsNow === "on" && Date.now() - lastSync > RESYNC_MS && needsResync()) syncAlerts();
+      if (keysMoved) {
+        keysMoved = false;
+        syncAlerts({ again: true });
+      } else if (alertsNow === "on" && Date.now() - lastSync > RESYNC_MS && needsResync()) syncAlerts();
+      checkReach();
     });
   }
   return refreshing;
+}
+
+// Why the PCs that didn't answer can't be reached: no network here, Tailscale off here, that PC or its app off, or
+// its app answering slowly. Asks each of them GET /v1/hello (no token) after the list is shown, then shows the
+// reason under each. One check at a time.
+let reaching = null;
+function checkReach() {
+  if (reaching) return reaching;
+  const failed = state.pcs.filter((p) => (live.get(p.key) || {}).error === "offline");
+  if (!failed.length) {
+    if (reachWhy.size) {
+      reachWhy = new Map();
+      renderList();
+    }
+    return null;
+  }
+  reaching = (async () => {
+    const online = navigator.onLine !== false;
+    const hello = new Map();
+    if (online) {
+      await Promise.all(failed.map(async (p) => {
+        try {
+          await api.hello(p.url);
+          hello.set(p.key, true);
+        } catch {
+          hello.set(p.key, false);
+        }
+      }));
+    }
+    const apps = state.pcs.map((p) => {
+      const l = live.get(p.key) || {};
+      // Any answer counts, a refusal too: only "offline" is no answer at all.
+      return { key: p.key, pc: p.pc || pcName(p), ok: l.error !== "offline", hello: hello.has(p.key) ? hello.get(p.key) : null };
+    });
+    reachWhy = setup.reachCauses({ online, apps });
+    renderList();
+  })().finally(() => {
+    reaching = null;
+  });
+  return reaching;
 }
 
 function startPolling() {
@@ -890,15 +1005,29 @@ function syncAlerts({ again = false, check = false, fromTap = false } = {}) {
       for (const [key, patch] of r.patches) state = store.updatePc(state, key, patch);
       if (r.patches.length) persist();
       alertError = fromTap || !r.error ? r.error : alertError;
+      if (r.sub && !r.error) keyChangedOn = "";
       lastSync = Date.now();
       await refreshAlerts(reg, r.sub);
       return r;
     })().finally(() => {
       syncing = null;
     });
+    // A PC refused the subscription for its key (409 "key"): its key is kept now, so once more with the right one.
+    if (!rekeying) {
+      syncing.then((r) => {
+        if (r && r.rekeyed && r.rekeyed.length) {
+          rekeying = true;
+          render();
+          syncAlerts({ again: true, fromTap }).finally(() => {
+            rekeying = false;
+          });
+        }
+      });
+    }
   }
   return syncing;
 }
+let rekeying = false;
 
 async function refreshAlerts(reg = swReg, sub) {
   if (sub === undefined || (sub === null && !alertError)) {
@@ -970,7 +1099,8 @@ function alertStep(st) {
   }
   if (st === "off") {
     title.textContent = "Turn on alerts";
-    box.append(el("p", "alert-text", "Get an alert when a PC needs you, or a run finishes or stops."));
+    box.append(el("p", "alert-text", keyChangedOn ? `The alert key on ${keyChangedOn} changed. Tap Turn on alerts.`
+      : "Get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run."));
     if (alertError) {
       box.append(el("p", "alert-error", "Alerts didn't turn on. Try again. If it keeps failing, remove the app from the Home Screen, add it again and pair once more."));
     }
@@ -1017,7 +1147,22 @@ function knownSuffix() {
 
 let typedFrom = false; // the pairing came from the typed form (errors go back there)
 
+// The Done step after pairing closes itself after a moment, unless something else has happened since (a tap there,
+// another screen, another pairing).
+const DONE_CLOSE_MS = 2000;
+let doneTimer = 0;
+function closeDoneSoon() {
+  clearTimeout(doneTimer);
+  doneTimer = setTimeout(() => {
+    if (!$("add").hidden && !$("done-step").hidden) goBack();
+  }, DONE_CLOSE_MS);
+}
+function keepDone() {
+  clearTimeout(doneTimer);
+}
+
 function addStep(name) {
+  if (name !== "done-step") keepDone();
   for (const id of ["scan-step", "type-form", "confirm-step", "done-step"]) $(id).hidden = id !== name;
   document.querySelector("#add [data-close]").textContent = name === "done-step" ? "Close" : "Cancel";
 }
@@ -1131,22 +1276,22 @@ async function doPair(p, start) {
     if (supported === "ok") await syncAlerts({ again: true, fromTap: start.inTap });
     else await refreshAlerts();
     const out = [];
-    if (alertsNow === "on") out.push(el("p", "msg ok", otherKey
-      ? `Alerts are on, but ${name} uses a different alert key from your other PCs, so its alerts can't reach this device.`
-      : `Alerts are on. ${name} will let you know when it needs you.`));
+    if (alertsNow === "on" && otherKey) out.push(el("p", "msg warn", setup.keyWarning(name, keyPcNames())));
+    else if (alertsNow === "on") out.push(el("p", "msg ok", `Alerts are on. ${name} will let you know when it needs you.`));
     else {
       const step = alertStep(alertsNow);
       if (step) out.push(step);
     }
     $("done-alerts").replaceChildren(...out);
+    // Nothing more to read or do here: back to the list by itself, where the new PC now shows.
+    if (!out.length || (alertsNow === "on" && !otherKey)) closeDoneSoon();
   } catch (e) {
-    pairBusy(false);
-    const text = {
-      offline: "Can't reach that PC. Check the address, and that Tailscale is on here and on the PC.",
-      code: "That code didn't work: it was used already, or it's over 10 minutes old. On the PC, open Pair a phone again for a new one.",
+    const text = e.kind === "offline" ? await pairReach(p.url) : {
+      code: "That PC answers, but the code didn't work: it was used already, or it's over 10 minutes old. On the PC, open Pair a phone again for a new one.",
       slow: "Too many tries. Wait a minute, then try again.",
       full: "That PC already has 10 devices. Remove one in its Settings first.",
     }[e.kind] || "Pairing didn't work. Make a new code on the PC and try again.";
+    pairBusy(false);
     if (typedFrom || !scanned) {
       showTyped();
       // A code problem: straight back to the code, ready to type a new one.
@@ -1164,13 +1309,32 @@ function pcKeyOf(pc) {
   return store.pcKey(pc.app, pc.pc, pc.url);
 }
 
+// A pairing that got no answer: asks the address's /v1/hello, and looks at the PCs paired before, to say why.
+async function pairReach(url) {
+  const online = navigator.onLine !== false;
+  let helloOk = false;
+  if (online) {
+    try {
+      await api.hello(url);
+      helloOk = true;
+    } catch {
+      helloOk = false;
+    }
+  }
+  const othersOk = state.pcs.some((p) => {
+    const l = live.get(p.key);
+    return !!l && (l.error ? l.error !== "offline" : l.fresh);
+  });
+  return setup.pairReachText({ online, helloOk, othersOk, others: state.pcs.length, here: hereWords() });
+}
+
 function setupAdd() {
   $("show-type").addEventListener("click", () => showTyped());
   $("type-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const url = normalizeAddress($("f-address").value, knownSuffix());
     const code = normalizeCode($("f-code").value);
-    if (!url) return message("Type the PC's address as shown on the PC, like zbook.tail1234.ts.net.");
+    if (!url) return message("Type the PC's address as shown on the PC, like my-pc.tail1234.ts.net.");
     if (!code) return message("The code has 8 letters and numbers, like K7Q2-9XMP.");
     scanned = null;
     pairTap({ url, code, app: null, pc: "", name: "" }, true);
@@ -1178,6 +1342,8 @@ function setupAdd() {
   $("confirm-btn").addEventListener("click", () => scanned && pairTap(scanned, false));
   $("rescan-btn").addEventListener("click", () => openAdd());
   $("done-btn").addEventListener("click", goBack);
+  $("done-step").addEventListener("pointerdown", keepDone);
+  $("done-step").addEventListener("keydown", keepDone);
   $("f-code").addEventListener("input", (e) => {
     // XXXX-XXXX as it's typed
     const raw = e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 8);
@@ -1198,18 +1364,33 @@ function renderAlertSettings() {
     old: "Alerts need iOS 16.4 or later", none: "No alerts in this browser", nopc: "Alerts are off", nokey: "Alerts are off",
   };
   st.textContent = words[alertsNow] || "Alerts are off";
-  let note = "You get an alert when a PC needs you, or a run finishes or stops.";
+  let note = "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.";
   if (alertsNow === "off") btn.hidden = false;
   if (alertsNow === "on") test.hidden = false;
   if (alertsNow === "nopc") note = "Pair SMU, TabGod or AnyPhone first: alerts turn on as you pair.";
-  if (alertsNow === "nokey") note = "Your PCs don't send alerts yet. Update SMU, TabGod or AnyPhone on them.";
+  if (alertsNow === "nokey") note = noKeyText(state.pcs);
+  if (alertsNow === "off" && keyChangedOn) note = `The alert key on ${keyChangedOn} changed. Tap Turn on alerts.`;
   if (alertsNow === "install") note = "In Safari tap Share, then Add to Home Screen, and open Let Me Know from there.";
   if (alertsNow === "blocked") note = ios() ? "Turn them on in Settings, Notifications, Let Me Know." : "Allow notifications for this site in the browser's settings.";
-  const other = push.otherKeyPcs(state.pcs).map(pcName);
-  if (other.length && alertsNow === "on") {
-    note += ` ${[...new Set(other)].join(", ")} ${other.length === 1 ? "uses" : "use"} a different alert key, so ${other.length === 1 ? "its" : "their"} alerts can't reach this device.`;
-  }
   foot.textContent = note;
+  // PCs whose alerts can't reach this device, each in its own amber line apart from the note above.
+  const lines = [];
+  if (alertsNow === "on") {
+    const keyPcs = keyPcNames();
+    const others = push.otherKeyPcs(state.pcs).map(pcName);
+    if (others.length) lines.push(setup.keyWarning(others, keyPcs));
+    const none = state.pcs.filter((p) => !p.vapid);
+    if (none.length) lines.push(noKeyText(none));
+  }
+  $("push-key").textContent = lines.join("\n");
+  $("push-key").hidden = !lines.length;
+}
+
+// PCs that sent no alert key: "<PC> can't send alerts yet. Update <App> on it."
+function noKeyText(pcs) {
+  const by = new Map();
+  for (const p of pcs) by.set(pcName(p), [...(by.get(pcName(p)) || []), APP_NAMES[p.app] || "the app"]);
+  return [...by].map(([n, apps]) => `${n} can't send alerts yet. Update ${setup.nameList(apps)} on it.`).join(" ");
 }
 
 function renderPcList() {
@@ -1236,10 +1417,8 @@ function renderPcList() {
     }
     const row = el("div", "row pc-row");
     const txt = el("div", "row-text");
-    const line = el("div", "detail-line");
-    line.append(appBadge(pc.app), el("span", "sub", pc.url.replace(/^https?:\/\//, "")));
-    txt.append(line);
-    if (other.has(pc.key)) txt.append(el("span", "sub warn", "Different alert key: its alerts can't reach this device"));
+    txt.append(appBadge(pc.app), el("span", "sub", pc.url.replace(/^https?:\/\//, "")));
+    if (other.has(pc.key)) txt.append(el("span", "sub warn", "Different alert key: no alerts here"));
     const actions = el("div", "row-actions");
     actions.append(
       button("Devices", "btn small ghost", (e) => toggleDevices(pc, row, e.currentTarget)),
@@ -1418,6 +1597,7 @@ function init() {
     // no history here
   }
   applyTheme();
+  wide.addEventListener("change", renderList);
   setupAdd();
   setupSettings();
   setupPull();

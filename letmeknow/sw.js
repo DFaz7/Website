@@ -1,6 +1,6 @@
 // Let Me Know service worker: the app shell offline, updates, and alerts.
 // VERSION must match app.js; a change here is what makes phones pick up a new version.
-const VERSION = "2.3.1";
+const VERSION = "2.4.0";
 const CACHE = `lmk-${VERSION}`;
 const LOCAL = ["localhost", "127.0.0.1"].includes(self.location.hostname);
 const SHELL = [
@@ -15,16 +15,18 @@ const SHELL = [
   "lib/patch.mjs",
   "lib/push.mjs",
   "lib/scan.mjs",
+  "lib/setup.mjs",
   "lib/status.mjs",
   "lib/store.mjs",
   "lib/tokens.mjs",
-  "vendor/jsqr.js",
   "manifest.webmanifest",
   "icons/icon.svg",
   "icons/icon-192.png",
   "icons/badge-96.png",
   "icons/apple-touch-icon.png",
 ];
+// Kept on first use instead of at install (see the fetch handler).
+const LAZY = ["vendor/jsqr.js"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -60,7 +62,11 @@ self.addEventListener("fetch", (event) => {
       const hit = await cache.match(key, { ignoreSearch: req.mode === "navigate" });
       if (hit) return hit;
       try {
-        return await fetch(req);
+        const res = await fetch(req);
+        // The QR decoder (257 KB, only where the browser has no BarcodeDetector) isn't fetched up front: it is kept the
+        // first time the scanner loads it, so it works offline from then on.
+        if (LAZY.some((f) => url.pathname.endsWith(`/${f}`)) && res.ok) await cache.put(req, res.clone());
+        return res;
       } catch {
         return (await cache.match("index.html")) || Response.error();
       }
@@ -121,6 +127,18 @@ function words(p) {
   }
 }
 
+// A went-quiet push with `since` (ISO 8601 UTC of the PC's last word): the body is made here, with that time on this
+// device's own clock, whatever body was sent. null when it isn't one or `since` doesn't read as a time.
+function quietBody(p) {
+  if (p.kind !== "stopped" || p.reason !== "quiet" || typeof p.since !== "string") return null;
+  const t = Date.parse(p.since);
+  if (!Number.isFinite(t)) return null;
+  const pc = cut(p.pc_name, 40) || "the PC";
+  const task = cut(p.task_name, 80);
+  const s = `no word from ${pc} since ${new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} (it may be off or crashed)`;
+  return task ? `${task}: ${s}` : s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 // What a push shows: { title, options }. Kept apart from the event so tests can check it.
 function notice(p) {
   const [t, b] = words(p);
@@ -131,7 +149,7 @@ function notice(p) {
   const tagTask = p.kind === "queue" ? "qf-near" : task;
   const at = Date.parse(p.at);
   const options = {
-    body: cut(p.body, 200) || b,
+    body: quietBody(p) || cut(p.body, 200) || b,
     tag: `${app || "app"}-${pc || "pc"}-${tagTask || p.kind || "task"}`,
     renotify: true,
     icon: "icons/icon-192.png",

@@ -306,6 +306,29 @@ test("worker: the went-quiet push as the PCs send it shows as sent", async () =>
   assert.equal(w.shown[0].options.body, "Gym list: no word from ZBook since 01:52 (it may be off or crashed)");
 });
 
+test("worker: a went-quiet push with since shows that time on this device's clock, whatever body was sent", async () => {
+  const w = loadWorker();
+  const since = "2026-11-01T01:52:00Z";
+  const hhmm = new Date(Date.parse(since)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  await w.fire("push", pushEvent({ ...base, kind: "stopped", reason: "quiet", since, title: "ZBook went quiet",
+    body: "Gym list: no word from ZBook since 01:52 (it may be off or crashed)" }));
+  await w.fire("push", pushEvent({ v: 1, kind: "stopped", reason: "quiet", pc_name: "ZBook", since,
+    body: "Gym list: no word from ZBook (it may be off or crashed)" }));
+  assert.equal(w.shown[0].options.body, `Gym list: no word from ZBook since ${hhmm} (it may be off or crashed)`);
+  assert.equal(w.shown[1].options.body, `No word from ZBook since ${hhmm} (it may be off or crashed)`);
+  assert.equal(w.shown[0].title, "ZBook went quiet");
+});
+
+test("worker: since that doesn't read as a time, or on another kind, leaves the body as sent", async () => {
+  const w = loadWorker();
+  await w.fire("push", pushEvent({ ...base, kind: "stopped", reason: "quiet", since: "soon", body: "As sent" }));
+  await w.fire("push", pushEvent({ ...base, kind: "stopped", since: "2026-11-01T01:52:00Z", body: "Stopped as sent" }));
+  await w.fire("push", pushEvent({ ...base, kind: "finished", reason: "quiet", since: "2026-11-01T01:52:00Z", body: "Done as sent" }));
+  await w.fire("push", pushEvent({ ...base, kind: "stopped", reason: "quiet", since: 12345 }));
+  assert.deepEqual(w.shown.map((n) => n.options.body), ["As sent", "Stopped as sent", "Done as sent",
+    "Gym list: no word from ZBook (it may be off or crashed)"]);
+});
+
 test("worker: an unreadable push, or a kind it doesn't know, still shows something but never says needs you", async () => {
   const w = loadWorker();
   await w.fire("push", { data: { json: () => { throw new Error("bad"); } } });

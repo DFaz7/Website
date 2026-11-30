@@ -177,10 +177,19 @@ test("app and service worker carry the same version, and the worker caches every
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
   const v = (s) => /VERSION = "([^"]+)"/.exec(s)[1];
   assert.equal(v(app), v(sw));
-  for (const f of ["lib/answer.mjs", "lib/api.mjs", "lib/nav.mjs", "lib/patch.mjs", "lib/push.mjs", "lib/scan.mjs", "lib/status.mjs", "lib/store.mjs",
+  for (const f of ["lib/answer.mjs", "lib/api.mjs", "lib/nav.mjs", "lib/patch.mjs", "lib/push.mjs", "lib/scan.mjs", "lib/setup.mjs", "lib/status.mjs", "lib/store.mjs",
     "lib/tokens.mjs", "app.js", "app.css", "theme.js", "index.html"]) {
     assert.ok(sw.includes(`"${f}"`), `${f} in the shell list`);
   }
+  // Every module the app imports is in the shell list, so a new file can't be missed offline.
+  for (const m of readFileSync(new URL("../app.js", import.meta.url), "utf8").matchAll(/from "\.\/(lib\/[a-z]+\.mjs)"/g)) {
+    assert.ok(sw.includes(`"${m[1]}"`), `${m[1]} in the shell list`);
+  }
+  // The QR decoder is kept on first use, not fetched at install by every phone.
+  const shell = /const SHELL = \[([\s\S]*?)\];/.exec(sw)[1];
+  assert.ok(!shell.includes("vendor/jsqr.js"));
+  assert.match(sw, /const LAZY = \["vendor\/jsqr\.js"\];/);
+  assert.match(sw, /if \(LAZY\.some\(\(f\) => url\.pathname\.endsWith\(`\/\$\{f\}`\)\) && res\.ok\) await cache\.put\(req, res\.clone\(\)\);/);
 });
 
 // ---------- The home screen: one card per PC ----------
@@ -362,7 +371,7 @@ test("what to do: plain words naming the PC, for each app and kind", () => {
   const todo = (app, reason, device = "ZBook", detail) => S.whatToDo(app, one({ needs_you: true, needs_you_reason: reason, detail }), device);
   assert.equal(todo("smu", "Needs attention"), "On ZBook, open SMU, press Show SMU, do the step yourself, then press Carry on.");
   assert.equal(todo("smu", "A question"), "Answer SMU's question on ZBook.");
-  assert.equal(todo("smu", "IWM lost the page"), "Fix it in IWM on ZBook; SMU carries on when IWM moves on.");
+  assert.equal(todo("smu", "IWM lost the page"), "Fix it in It Wasn't Me on ZBook; SMU carries on when It Wasn't Me moves on.");
   assert.equal(todo("smu", "Is this the form's email?"), "On ZBook, open SMU and say whether this is the form's email.");
   assert.equal(todo("smu", "Finish your own sign-up"), "On ZBook, finish your own sign-up in the browser, then press I've finished in SMU.");
   assert.equal(todo("tabgod", "Both AIs couldn't do a step", "Mini 2"), "Open TabGod on Mini 2, the window was left for you on that profile.");
@@ -404,11 +413,11 @@ test("per-person and gap seconds are kept for the detail view", () => {
   assert.equal(t.gapSeconds, 20);
 });
 
-test("version 2.3.1 in both app and service worker; the detail view is in the page", () => {
+test("version 2.4.0 in both app and service worker; the detail view is in the page", () => {
   const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-  assert.match(app, /VERSION = "2\.3\.1"/);
-  assert.match(sw, /VERSION = "2\.3\.1"/);
+  assert.match(app, /VERSION = "2\.4\.0"/);
+  assert.match(sw, /VERSION = "2\.4\.0"/);
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   assert.ok(html.includes('id="detail"') && html.includes('id="detail-back"'));
 });

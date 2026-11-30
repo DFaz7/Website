@@ -4,7 +4,7 @@
 export class ApiError extends Error {
   constructor(kind, status = 0, data = null) {
     super(kind);
-    this.kind = kind; // "offline" | "token" | "code" | "slow" | "full" | "http"
+    this.kind = kind; // "offline" | "token" | "code" | "slow" | "full" | "key" | "http"
     this.status = status;
     this.data = data;
   }
@@ -44,8 +44,14 @@ async function call(base, path, { method = "GET", token = "", body, ms = 7000 } 
   if (res.status === 403 && err === "code") throw new ApiError("code", 403, data);
   if (res.status === 429) throw new ApiError("slow", 429, data);
   if (res.status === 409 && err === "full") throw new ApiError("full", 409, data);
+  // PUT /v1/devices/me with a subscription made with another alert key than the PC's (PROTOCOL.md 1.2)
+  if (res.status === 409 && err === "key") throw new ApiError("key", 409, data);
   throw new ApiError("http", res.status, data);
 }
+
+// No token: whether the app on that PC answers at all (it says only which app and protocol). Short, as it only tells
+// apart why another call got no answer.
+export const hello = (base) => call(base, "/v1/hello", { ms: 5000 });
 
 export const pair = (base, code, deviceName) =>
   call(base, "/v1/pair", { method: "POST", body: { code, device_name: deviceName }, ms: 10000 });

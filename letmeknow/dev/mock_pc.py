@@ -50,6 +50,13 @@ def vapid_public_key() -> str:
 
 
 VAPID = vapid_public_key()
+LEGACY = False  # --legacy: answer as a 1.1 PC (no alert key, identity or watch in /v1/status, no 409 "key")
+
+
+def key_id(public_key: str) -> str:
+    """PROTOCOL.md 1.2: the first 16 hex characters of sha256 over the 65 raw public-key bytes."""
+    raw = base64.urlsafe_b64decode(public_key + "=" * (-len(public_key) % 4))
+    return hashlib.sha256(raw).hexdigest()[:16]
 
 
 def now_iso(t: float | None = None) -> str:
@@ -109,8 +116,9 @@ def quefix_scene(scene: str) -> dict:
 
 class FakePC:
     def __init__(self, name: str, app: str, port: int, tasks: list[dict], busy: bool, down: bool = False,
-                 revoked: bool = False, quefix: str = ""):
+                 revoked: bool = False, quefix: str = "", vapid: str | None = None):
         self.name, self.app, self.port, self.busy = name, app, port, busy
+        self.vapid = VAPID if vapid is None else vapid  # this PC's alert key; another one shows the key warning
         self.quefix = quefix  # TabGod only: "live" (out of order), "scan" (in order, a manual scan) or "" (none)
         self.down = down  # pairs, then never answers /v1/status: the phone shows "Can't reach"
         self.revoked = revoked  # pairs, then refuses the token: the phone shows "Not paired"
@@ -174,7 +182,18 @@ class FakePC:
               "tasks": out}
         if self.app == "tabgod" and self.quefix:
             st["quefix"] = self.quefix_view()
+        if not LEGACY:
+            st["vapid_public_key"] = self.vapid
+            st["identity"] = self.identity()
+            st["watch"] = "watching" if st["device"]["active"] else "ready"
         return st
+
+    def identity(self) -> dict | None:
+        """PROTOCOL.md 1.2: this PC's alert identity. `others`: other paired devices that hold a subscription."""
+        if not self.vapid:
+            return None
+        return {"key_id": key_id(self.vapid), "share": False, "managed": False,
+                "others": max(0, sum(1 for d in self.devices.values() if d["push"]) - 1)}
 
     def quefix_view(self) -> dict:
         """TabGod's QueFix (PROTOCOL.md): 24 windows on 3 desktops by queue position; "live" has two out of order and
@@ -321,7 +340,7 @@ def make_handler(pc: FakePC, origins: set[str]):
                 if method == "GET" and path == "/v1/hello":
                     return self.send(200, {"app": pc.app, "protocol": 1, "version": "mock"})
                 if method == "GET" and path == "/dev/code" and not self.headers.get("Origin"):
-                    return self.send(200, {"code": pc.code, "qr": pc.qr_text()})
+                    return self.send(200, {"code": pc.code, "qr": pc.qr_text(), "vapid": pc.vapid})
                 # Test hooks for the screenshots (no Origin, so the app itself can't call them): which QueFix look
                 # TabGod shows ("" for none, as when QueFix is turned off), and whether the PC stops answering.
                 if method == "GET" and path == "/dev/quefix" and not self.headers.get("Origin") and pc.app == "tabgod":
@@ -348,6 +367,10 @@ def make_handler(pc: FakePC, origins: set[str]):
                     d = pc.devices[did]
                     if "name" in body and isinstance(body["name"], str) and body["name"].strip():
                         d["name"] = body["name"].strip()[:40]
+                    sent_key = body.get("vapid_public_key")
+                    if not LEGACY and isinstance(body.get("push"), dict) and isinstance(sent_key, str) \
+                            and sent_key != pc.vapid:
+                        return self.send(409, {"error": "key", "vapid_public_key": pc.vapid})
                     if "push" in body:
                         d["push"] = body["push"] if isinstance(body["push"], dict) else None
                     log(f"[{pc.name} {pc.app}] device {d['name']}: push {'on' if d['push'] else 'off'}")
@@ -395,7 +418,8 @@ def make_handler(pc: FakePC, origins: set[str]):
             log(f"[{pc.name} {pc.app}] paired {name}")
             pc.fresh_code()
             return self.send(200, {"token": tok, "device_id": did, "app": pc.app,
-                                   "pc": {"id": pc.id, "name": pc.name}, "vapid_public_key": VAPID})
+                                   "pc": {"id": pc.id, "name": pc.name}, "vapid_public_key": pc.vapid,
+                                   **({} if LEGACY else {"identity": pc.identity()})})
 
     return H
 
@@ -467,12 +491,14 @@ def below_normal_priority() -> None:
 
 
 def main() -> None:
-    global QUIET
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    global QUIET, LEGACY
+    ap =argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", type=int, default=8765, help="the site's port (0: don't serve the site)")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--legacy", action="store_true", help="answer as a protocol 1.1 PC (no alert-key fields)")
     a = ap.parse_args()
     QUIET = a.quiet
+    LEGACY = a.legacy
     below_normal_priority()
     origins = {f"http://localhost:{a.port}", f"http://127.0.0.1:{a.port}"}
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

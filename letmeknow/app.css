@@ -67,7 +67,9 @@
 }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; background: var(--bg); }
+/* The screen slide moves a screen 28 px sideways for a moment: the page itself never grows wider for it (a phone
+   would zoom the whole page out to fit) */
+html { -webkit-text-size-adjust: 100%; background: var(--bg); overflow-x: hidden; }
 body {
   margin: 0;
   min-height: 100vh;
@@ -241,7 +243,7 @@ svg { display: block; }
 
 .app-badge {
   flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px 0 8px;
-  border-radius: 8px; font-size: 13px; font-weight: 700; letter-spacing: .01em;
+  border-radius: 8px; font-size: 13px; font-weight: 700; letter-spacing: .01em; white-space: nowrap;
 }
 .app-badge svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
 .app-smu { background: var(--smu-soft); color: var(--smu); }
@@ -283,19 +285,30 @@ svg { display: block; }
 .empty img { border-radius: 16px; }
 .empty h2 { margin: 4px 0 0; font-size: 22px; letter-spacing: -.01em; }
 .empty > p { margin: 0; color: var(--muted); max-width: 340px; line-height: 1.45; }
-.empty .steps { text-align: left; width: 100%; max-width: 380px; padding: 14px; border-radius: var(--radius-in); background: var(--card-2); }
-.empty .btn { margin-top: 4px; }
+.empty .steps { text-align: left; width: 100%; max-width: 460px; padding: 14px; border-radius: var(--radius-in); background: var(--card-2); }
+.empty .btn.big { margin-top: 4px; max-width: 460px; }
+/* The first-run card: Tailscale on both, the same account, then pair; notes for this kind of phone; the guide */
+.setup-steps li .btn { display: flex; width: max-content; margin-top: 8px; }
+.setup-steps a:not(.btn) { color: var(--accent); }
+.empty > .setup-later { color: var(--text); font-weight: 600; }
+.empty > .setup-note { max-width: 460px; font-size: 14px; }
+.setup-help {
+  display: grid; justify-items: center; gap: 2px; min-height: 44px; padding: 6px 12px; color: var(--accent);
+  font-size: 16px; font-weight: 650; text-decoration: none;
+}
+.setup-help span { font-size: 13px; font-weight: 400; color: var(--muted); }
 
 /* Buttons */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 22px;
   border: 0; border-radius: 14px; background: var(--accent-strong); color: var(--on-accent); font-weight: 650; font-size: 16px;
+  text-decoration: none;
   transition: transform .1s, opacity .15s;
 }
 .btn:active { transform: scale(.98); }
 .btn.big { min-height: 54px; font-size: 17px; border-radius: 15px; }
 .btn.ghost { background: var(--accent-soft); color: var(--accent); }
-.btn.small { min-height: 36px; padding: 0 14px; border-radius: 10px; font-size: 15px; }
+.btn.small { min-height: 44px; padding: 0 14px; font-size: 15px; }
 .btn.danger { background: var(--red-soft); color: var(--red); }
 .btn.light { background: rgba(255, 255, 255, .2); color: #fff; }
 .btn.wide { width: 100%; }
@@ -339,17 +352,20 @@ svg { display: block; }
 .row-actions { display: flex; gap: 8px; flex: none; }
 .pc-list-head { justify-content: flex-start; gap: 10px; min-height: 52px; }
 .pc-list-head .row-name { font-size: 17px; font-weight: 700; }
+/* One row per app: its badge with the address under it (wrapping inside its column), the buttons beside them */
 .pc-row { flex-wrap: wrap; row-gap: 8px; border-top: 0 !important; padding-top: 2px; padding-bottom: 12px; }
-.pc-row .row-text { flex: 1 1 170px; }
-.pc-row .detail-line .sub { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-row .row-actions { margin-left: auto; }
+/* A small basis, so the buttons drop under the text only when the badge itself can't fit beside them */
+.pc-row .row-text { flex: 1 1 100px; min-width: min-content; gap: 4px; justify-items: start; }
+.pc-row .row-text .sub { margin: 0; white-space: normal; overflow-wrap: anywhere; }
+.pc-row .row-actions .btn { padding: 0 12px; }
 .about { text-align: center; font-size: 13px; color: var(--muted); margin: 16px 0 0; }
 .devs { padding: 0 var(--pad) 8px; border-top: 1px solid var(--line); }
 .devs .row { padding: 8px 0; min-height: 48px; }
 .devs .muted { padding: 12px 0 4px; }
 
 .seg { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--tile); gap: 2px; }
-.seg button { border: 0; background: transparent; min-height: 34px; min-width: 64px; padding: 0 14px; border-radius: 8px; font-size: 15px; font-weight: 600; color: var(--muted); }
+.seg button { border: 0; background: transparent; min-height: 44px; min-width: 64px; padding: 0 14px; border-radius: 8px; font-size: 15px; font-weight: 600; color: var(--muted); }
 .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .25); }
 
 .form { padding: var(--pad); display: grid; gap: 8px; }
@@ -366,6 +382,8 @@ svg { display: block; }
 .muted { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.4; }
 .msg { margin: 0; padding: 12px 14px; border-radius: 14px; background: var(--red-soft); color: var(--red); font-weight: 500; line-height: 1.4; }
 .msg.ok { background: var(--green-soft); color: var(--green); }
+.msg.warn { background: var(--amber-soft); color: var(--amber); }
+.foot.warn { color: var(--amber); white-space: pre-line; }
 .tip { margin: 0; padding: 12px 14px; border-radius: 14px; background: var(--amber-soft); color: var(--text); font-size: 14px; line-height: 1.45; }
 
 .confirm { padding: var(--pad); display: grid; gap: 12px; }
@@ -456,12 +474,26 @@ svg { display: block; }
   .top h1 { font-size: 34px; }
 }
 
-/* iPad and wider: PC cards side by side */
-@media (min-width: 900px) {
+/* The smallest phones (320-359 px): the buttons beside each paired app a little narrower, so the row stays one row */
+@media (max-width: 359px) {
+  .pc-row .row-actions { gap: 6px; }
+  .pc-row .row-actions .btn { padding: 0 8px; font-size: 14px; }
+}
+
+/* A long task name gets a third line where the phone is wide enough to read it */
+@media (min-width: 430px) {
+  .task-name { -webkit-line-clamp: 3; }
+}
+
+/* iPad (portrait too) and wider: PC cards in two columns, each column packed from the top (app.js puts each card in
+   the shorter one), so a tall card never leaves a hole beside it */
+@media (min-width: 760px) {
   .view.home { max-width: 1040px; }
   .list { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .list-col { display: grid; gap: var(--gap); align-content: start; min-width: 0; }
   .list > .empty, .list > .add-more { grid-column: 1 / -1; }
   .list > .add-more { max-width: 480px; justify-self: center; }
+  .list > .empty { width: 100%; max-width: 640px; justify-self: center; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -114,23 +114,41 @@ export async function ensureSubscription(reg, key) {
 // Tells every PC what it needs to know, in parallel: PCs with this device's alert key get the subscription when its
 // endpoint isn't the one they were last given; PCs with another key, or all of them when `sub` is null (alerts
 // blocked), are told to stop when they had one. Returns the store patches to keep and the PCs that didn't answer
-// (tried again later).
+// (tried again later). The subscription goes with the key it was made with (PROTOCOL.md 1.2): a PC whose own key
+// differs answers 409 "key" with its key, which is kept for that PC (`rekeyed`) so it shows as a PC with another key.
 export async function syncPcs(pcs, sub, key, setMe) {
   const endpoint = sub ? sub.endpoint : "";
   const json = sub ? (typeof sub.toJSON === "function" ? sub.toJSON() : sub) : null;
-  const patches = [], failed = [];
+  const patches = [], failed = [], rekeyed = [];
   await Promise.all(pcs.map(async (pc) => {
     const ours = !!sub && !!pc.vapid && keysEqual(pc.vapid, key);
     const want = ours ? endpoint : "";
     if ((pc.pushEndpoint || "") === want) return;
     try {
-      await setMe(pc, { push: ours ? json : null });
+      await setMe(pc, ours ? { push: json, vapid_public_key: key } : { push: null });
       patches.push([pc.key, { pushEndpoint: want }]);
     } catch (e) {
-      failed.push([pc.key, (e && e.kind) || "http"]);
+      const theirs = e && e.kind === "key" && e.data && typeof e.data.vapid_public_key === "string" ? e.data.vapid_public_key : null;
+      if (theirs !== null && !keysEqual(theirs, pc.vapid)) {
+        patches.push([pc.key, { vapid: theirs, pushEndpoint: "" }]);
+        rekeyed.push(pc.key);
+      } else failed.push([pc.key, (e && e.kind) || "http"]);
     }
   }));
-  return { patches, failed };
+  return { patches, failed, rekeyed };
+}
+
+// A PC's /v1/status (1.2) says which alert key it signs with. The store patch when that differs from the one kept
+// for it, else null. An old PC that doesn't send the field keeps its key; "" is a PC with no key now. The PC drops
+// its subscriptions when its key changes, so one whose new key is this device's alert key gets it sent again.
+export function keyFromStatus(pcs, pcKey, raw) {
+  const pc = pcs.find((p) => p.key === pcKey);
+  const k = raw && typeof raw === "object" ? raw.vapid_public_key : undefined;
+  if (!pc || typeof k !== "string" || k.length > 200) return null;
+  if (k === (pc.vapid || "") || (k && keysEqual(k, pc.vapid))) return null;
+  const next = pcs.map((p) => (p.key === pcKey ? { ...p, vapid: k } : p));
+  const ours = !!k && keysEqual(k, alertKey(next));
+  return ours ? { vapid: k, pushEndpoint: "" } : { vapid: k };
 }
 
 // PCs that dropped this device's subscription (their push service said it was gone, PROTOCOL.md Push): their
@@ -154,10 +172,10 @@ export async function forgotten(pcs, endpoint, devices) {
 // Keeps alerts on without asking: with permission granted, makes sure the subscription is there and fits the key,
 // and every PC has it (with `devices`, also those that dropped it: see forgotten). Nothing here subscribes unless
 // permission is already granted. With permission denied, PCs that had it are told to stop. Otherwise nothing is done.
-// { sub, patches, failed, error }: error is "subscribe" when the browser refused a new subscription.
+// { sub, patches, failed, rekeyed, error }: error is "subscribe" when the browser refused a new subscription.
 export async function keepAlertsOn({ permission, reg, pcs, setMe, devices = null }) {
   const key = alertKey(pcs);
-  const none = { sub: null, patches: [], failed: [], error: "" };
+  const none = { sub: null, patches: [], failed: [], rekeyed: [], error: "" };
   if (!reg || !key) return none;
   if (permission === "denied") return { ...none, ...(await syncPcs(pcs, null, key, setMe)) };
   if (permission !== "granted") return none;

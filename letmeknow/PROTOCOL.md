@@ -1,8 +1,11 @@
-# Let Me Know - PC protocol (version 1.1)
+# Let Me Know - PC protocol (version 1.2)
 
 Version 1.1 adds answers from the phone (`detail.question`, the push's `question`/`answers`, `POST /v1/answer`).
-Every addition is optional, so `/v1/hello` and `/v1/status` still say `"protocol":1`: a PC that sends no question
-works as before, and the phone then shows no answer buttons.
+Version 1.2 adds the PC's alert identity: `vapid_public_key`, `identity` and `watch` in `/v1/status`, `identity` in
+the pairing answer, `vapid_public_key` (and a 409 `key` answer) on `PUT /v1/devices/me`, `since` on a went-quiet
+push, the private-network preflight header, and two reserved endpoints (`/v1/identity/*`, not served yet).
+Every addition is optional, so `/v1/hello` and `/v1/status` still say `"protocol":1`: a PC that sends none of it
+works as before (no question: no answer buttons; no key fields: the phone keeps the key it got at pairing).
 
 What SMU and TabGod implement on each PC so the Let Me Know web app (`https://dmftrading.co.uk/letmeknow/`) can
 show their status and get alerts. `dev/mock_pc.py` implements all of it with fake data.
@@ -26,7 +29,7 @@ show their status and get alerts. `dev/mock_pc.py` implements all of it with fak
 - Plain HTTP on 127.0.0.1 only. `tailscale serve --bg --https=443 http://127.0.0.1:8791` (TabGod: `--https=8443`
   and `8792`) gives it HTTPS inside the tailnet. Never Funnel. The app may run that command itself at start when
   `tailscale` is on PATH and the serve config is missing; `tailscale serve status --json` shows what is set.
-- This is **not** SMU's IWM link (that one refuses any request with `Origin`/`Sec-Fetch-*` on purpose): a separate
+- This is **not** SMU's link to It Wasn't Me (IWM; that one refuses any request with `Origin`/`Sec-Fetch-*` on purpose): a separate
   listener, only the endpoints below, JSON in and out, bodies at most 16 KB, `Cache-Control: no-store` on every
   answer.
 - The PC's base URL is `https://` + Tailscale's MagicDNS name for this machine (`tailscale status --json` ->
@@ -41,6 +44,9 @@ show their status and get alerts. `dev/mock_pc.py` implements all of it with fak
 - `OPTIONS` preflight from an allowed origin: 204 with
   `Access-Control-Allow-Origin: <that origin>`, `Access-Control-Allow-Methods: GET, POST, PUT, DELETE`,
   `Access-Control-Allow-Headers: Authorization, Content-Type`, `Access-Control-Max-Age: 600`, `Vary: Origin`.
+- (1.2) When that preflight carries `Access-Control-Request-Private-Network: true`, also answer
+  `Access-Control-Allow-Private-Network: true` (Chrome on Android asks this before a page on `dmftrading.co.uk`
+  reaches a `100.x` address).
 - Every answer to an allowed origin carries `Access-Control-Allow-Origin: <origin>` and `Vary: Origin`. No cookies,
   no `Allow-Credentials`.
 
@@ -54,26 +60,34 @@ show their status and get alerts. `dev/mock_pc.py` implements all of it with fak
 ## Endpoints
 
 ### `GET /v1/hello` (no auth)
-`{"app":"smu","protocol":1,"version":"2.7.0"}`. Nothing else: no names, no ids.
+`{"app":"smu","protocol":1,"version":"2.7.0"}`. Nothing else: no names, no ids. When a status or pairing call gets no
+answer, the phone asks this to tell "that PC or its app is off" from "Tailscale is off on the phone" (it compares with
+the other paired PCs), so it must answer quickly and never need a token.
 
 ### `POST /v1/pair` (no auth)
 Request `{"code":"K7Q2-9XMP","device_name":"iPhone"}`. The code is matched case-insensitively with `-`, spaces,
 `O`->`0`, `I`/`L`->`1` normalised. Answer 200:
 ```json
 {"token":"<base64url>","device_id":"d_3f9a1c","app":"smu",
- "pc":{"id":"<16 hex, same as /v1/status device.id>","name":"ZBook"},
- "vapid_public_key":"<base64url, uncompressed P-256 point, 65 bytes>"}
+ "pc":{"id":"<16 hex, same as /v1/status device.id>","name":"Office PC"},
+ "vapid_public_key":"<base64url, uncompressed P-256 point, 65 bytes>",
+ "identity":{"key_id":"<16 hex>","share":false,"managed":false,"others":0}}
 ```
 Errors: 400 `{"error":"bad request"}`, 403 `{"error":"code"}` (wrong, used or expired), 429 `{"error":"slow down"}`,
 409 `{"error":"full"}`.
+- (1.2) `vapid_public_key` may be `""` when the PC has no alert key (it then sends no alerts).
+- (1.2) `identity` (optional): this PC's alert identity. `key_id`: the first 16 hex characters of sha256 over the 65
+  raw public-key bytes. `share`: this PC serves `/v1/identity/*` (false until those are built). `managed`: this PC holds the
+  publisher's shared key (see Push), which is never replaced from a phone. `others`: paired devices other than the caller that
+  hold a push subscription.
 
 Pairing codes: the PC's Settings "Pair a phone" makes a new code each time it opens: 8 characters from
 `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, shown `XXXX-XXXX`, one use, valid 10 minutes, dead after 5 wrong tries.
 The Settings screen shows a QR whose text is exactly:
 ```json
-{"lmk":1,"app":"smu","url":"https://zbook.tail1234.ts.net","pc":"<pc id>","name":"ZBook","code":"K7Q2-9XMP"}
+{"lmk":1,"app":"smu","url":"https://my-pc.tail1234.ts.net","pc":"<pc id>","name":"Office PC","code":"K7Q2-9XMP"}
 ```
-and under it, for typing: the address (`zbook.tail1234.ts.net`, or `...:8443` for TabGod) and the code.
+and under it, for typing: the address (`my-pc.tail1234.ts.net`, or `...:8443` for TabGod) and the code.
 `device_name`: 1-40 characters, trimmed; the PC keeps it as a label only.
 
 ### `PUT /v1/devices/me`
@@ -81,6 +95,9 @@ Request `{"push": <PushSubscription.toJSON()> | null, "name": "iPad"}` (each key
 `{"endpoint":"https://web.push.apple.com/...","keys":{"p256dh":"...","auth":"..."}}`. The endpoint must be
 `https://` on a known push service host (`*.push.apple.com`, `fcm.googleapis.com`,
 `updates.push.services.mozilla.com`, `*.notify.windows.com`), else 400. Answer `{"ok":true}`.
+- (1.2) With a subscription the phone also sends `"vapid_public_key"`: the key the subscription was made with. A PC
+  whose own key differs keeps nothing and answers 409 `{"error":"key","vapid_public_key":"<its key>"}`; the phone then
+  keeps that key for the PC and shows it as a PC whose alerts can't reach it. A PC before 1.2 ignores the field.
 
 ### `GET /v1/devices`
 ```json
@@ -107,15 +124,21 @@ suspended mid-call) it asks again later with the old token, so the PC must keep 
 SMU's existing `status_view()` plus `"app"` and `"protocol"`:
 ```json
 {"app":"smu","protocol":1,
- "device":{"name":"ZBook","id":"a1b2c3d4e5f60718","active":true},
+ "device":{"name":"Office PC","id":"a1b2c3d4e5f60718","active":true},
  "tasks":[{"id":"t1","name":"Gym list","done":12,"failed":1,"left":30,"running":true,
            "needs_you":false,"needs_you_reason":null,"learned":true,
            "per_person_seconds":95,"gap_seconds":20,"eta_seconds":2830,"eta_at":"2026-11-01T00:58:10+00:00"}]}
 ```
 - `device.active`: a run is on right now on this PC. `eta_at`: ISO 8601 with offset, `null` until learned.
+- (1.2, optional, top level) `"vapid_public_key"`: the alert key this PC signs with now (`""`: none), `"identity"`:
+  the same object as in the pairing answer, and `"watch"`: `"ready"` (idle between runs and able to connect, or
+  retrying a lost line), `"watching"` (a went-quiet line is up for a run), `"refused"` (the watch service answered
+  401 `key`, `proof` or `token`) or `"off"` (a development copy, no key, or unusable local key or token files). When
+  `vapid_public_key` differs from the key the phone kept for this PC, the phone keeps the new one, and sends its
+  subscription again if that key is the phone's alert key (a PC drops its subscriptions when its key changes).
 - TabGod answers the same shape with `"app":"tabgod"`; fields it has no meaning for are `null` or left out.
 - The app ignores unknown fields and treats a missing one as unknown; new fields can be added at any time.
-- `needs_you_reason`: a few words (e.g. "A question", "Needs attention", IWM's notice sentence). Never a
+- `needs_you_reason`: a few words (e.g. "A question", "Needs attention", It Wasn't Me's notice sentence). Never a
   person's value.
 
 #### Optional `detail` per task (for the phone's detail view)
@@ -123,15 +146,15 @@ SMU's existing `status_view()` plus `"app"` and `"protocol"`:
 ```json
 "detail": {"kind": "attention", "step": "Date of birth", "page": "Step 2 of 4",
            "since": "2026-11-01T02:41:00+00:00",
-           "what_to_do": "On ZBook, open SMU, press Show SMU, do the step yourself, then press Carry on.",
+           "what_to_do": "On Office PC, open SMU, press Show SMU, do the step yourself, then press Carry on.",
            "recent": [{"at": "2026-11-01T02:30:12+00:00", "result": "failed",
                        "reason": "The form said the email is already in use"}]}
 ```
 - Every key is optional; send `detail` whenever there is something in it (also on running tasks without a wait,
   for `recent`). The phone shows what is there and falls back to its own words for the rest.
 - `kind`: what the wait is. `attention` (stuck on a step, Show SMU), `question` (SMU asks something),
-  `email_check` ("Is this the form's email?"), `watching` (the owner fills while SMU watches), `finish` (the owner's
-  own sign-up to finish), `iwm` (IWM's own notice), `stuck` (TabGod left a profile window for the owner). Lower
+  `email_check` ("Is this the form's email?"), `watching` (the user fills while SMU watches), `finish` (the user's
+  own sign-up to finish), `iwm` (It Wasn't Me's own notice), `stuck` (TabGod left a profile window for the user). Lower
   case letters and `_`, at most 24; new kinds may be added (the phone shows the reason and a generic step).
 - `step`: the label of the field or step it's stuck on (at most 80 characters). `page`: the page title, or
   "step n of m" (at most 80). `since`: ISO 8601 with offset, when the wait began.
@@ -147,8 +170,9 @@ SMU's existing `status_view()` plus `"app"` and `"protocol"`:
 Answers the PC's open question from the phone, exactly as pressing that button on the PC. Request
 `{"question": "q_3f9a1c2b7d4e", "answer": "skip"}`.
 - `answer`: `skip` (Skip this person: that person is marked failed and the run goes on), `do_it` (I'll do it: the PC
-  waits for the owner to do the step at the PC) or `retry` (the PC tries that step again by itself). A question
-  lists the ones it takes, in the order the phone shows them; `retry` only where the wait has a try-again of its own.
+  waits for the user to do the step at the PC) or `retry` (the PC tries that step again by itself). A question
+  lists the ones it takes; `retry` only where the wait has a try-again of its own. An alert's buttons keep the
+  question's order; the task's page always shows I'll do it first, then Retry, then Skip this person last.
 - `question`: `q_` and 4 to 40 of `0-9 A-Z a-z _ -` (SMU: `q_` + 12 hex). A new id for each wait, even the same
   person stuck on the same step again.
 - 200 `{"ok": true, "answer": "skip", "message": "Skipped"}`. `message` is what the phone shows; when missing it says
@@ -162,6 +186,12 @@ Answers the PC's open question from the phone, exactly as pressing that button o
   - 503 `{"error": "busy"}`: the app didn't take it within a few seconds; nothing was done, the question stays open.
 - An app that doesn't take answers answers 404 `{"error":"not found"}` (TabGod today); it never sends a question.
 - Messages follow the privacy rule like every other text.
+
+### `POST /v1/identity/export` and `POST /v1/identity/import` (reserved, not served yet)
+
+Reserved for carrying one alert key from one PC to another through the phone, so a phone paired with several PCs
+gets alerts from all of them. Not built or called yet: a PC answers both with 404 `{"error":"not found"}` and sends
+`identity.share: false`. Their shape is agreed separately before anything serves them.
 
 #### Optional top-level `quefix` (TabGod only)
 
@@ -189,7 +219,7 @@ TabGod's window order check (QueFix), for `"app":"tabgod"` only (the phone ignor
 - Push: a QueFix problem is a `needs_you` push with `"task":"quefix"`, `"task_name":"QueFix"`,
   body `"QueFix: 7 should be before 3"`; tapping it opens the QueFix list.
 - Push: profiles that newly crossed into near the front send one `queue` push per scan (see Push), e.g. title
-  `"Profile 10 is near the front"`, body `"Queue 842 · QueFix on Mini 1"`, or for several: title
+  `"Profile 10 is near the front"`, body `"Queue 842 · QueFix on Farm PC"`, or for several: title
   `"3 profiles near the front"`, body `"10: 842 · 7: 93% · 3: 990"`; tapping it opens the QueFix list.
 
 #### Privacy rule for every text field (`needs_you_reason`, `detail.*`, `quefix.rows[].name`)
@@ -205,21 +235,29 @@ masks email and IP patterns again as a second guard, but the PC's rule is what k
 
 - Web Push (RFC 8030) with VAPID (RFC 8292), payload encrypted `aes128gcm` (RFC 8291). Python: `pywebpush` (or
   `cryptography` + ~120 lines); Node/Electron: the `web-push` package.
-- VAPID JWT: `aud` = the endpoint's origin, `exp` <= 12 h, `sub` = `mailto:info@dmftrading.co.uk`.
-- Key: **one P-256 pair for all of the owner's PCs and both apps** (a phone's one push subscription is bound to one
-  key; `subscribe()` with another key fails). Kept in `%LOCALAPPDATA%\LetMeKnow-signing\vapid_private.pem`
-  (PKCS#8 PEM). Backup: `C:\Users\danie\OneDrive\Desktop\App's\Signing Keys\LetMeKnow\vapid_private.pem` +
-  `SOURCE.txt`. On start: if one side is missing copy it from the other; if both are missing make it once (and
-  write both); if they differ, stop pushing and say so in Settings. Never commit, log or print it.
+- VAPID JWT: `aud` = the endpoint's origin, `exp` <= 12 h, `sub` = `mailto:info@dmftrading.co.uk` (the publisher's
+  contact; the watch service also accepts an `https:` URL).
+- Key: **one P-256 pair per PC, shared by every app on it** (a phone's one push subscription is bound to one key;
+  `subscribe()` with another key fails, so a phone gets alerts only from the PCs that share its key). PKCS#8 PEM,
+  never committed, logged or printed. Where it lives, the same rule in every app:
+  - `%LOCALAPPDATA%\LetMeKnow\vapid_private.pem`, made by whichever app runs first on the PC with exclusive create
+    (the loser of a race reads the winner's file) and shared by every app on that PC, with `identity.json` beside it
+    (`{"v":1,"key_id","public_key","made_at","made_by","source","from","changed_at"}`, advisory: the PEM is the
+    truth).
+  - The one exception: a PC that holds the publisher's shared key (its public half is built into the apps) keeps
+    using that key from its own folder. Nothing else decides it: no marker file, folder name or hardware.
+  - Every app re-checks the PEM's public key every 30 s and before each push. On a change it reloads, sets every
+    stored subscription to null (pairings stay) and reconnects its watch line.
 - Headers: `TTL: 3600` (needs_you), `600` (queue: a near-front alert older than 10 minutes is stale) or `86400`
   (others), `Urgency: high` for needs_you, queue and a
-  went-quiet stop (`kind: "stopped"`, `reason: "quiet"`) else `normal`, `Topic: <app>-<task id>`
-  (`tabgod-qf-near` for queue; newest replaces an undelivered older one; Topic allows only URL-safe base64
+  went-quiet stop (`kind: "stopped"`, `reason: "quiet"`) else `normal`, `Topic: <app>-<task id>`, or
+  `<app>-<task id>-stop` for `failed` and `stopped` (so a stop alert replaces an earlier stop alert for that task, not
+  its other alerts; any app may use either form) (`tabgod-qf-near` for queue; newest replaces an undelivered older one; Topic allows only URL-safe base64
   characters, at most 32).
 - Payload (JSON, UTF-8, under 1 KB):
 ```json
-{"v":1,"app":"smu","kind":"needs_you","pc":"a1b2c3d4e5f60718","pc_name":"ZBook",
- "task":"t1","task_name":"Gym list","title":"ZBook needs you","body":"Gym list: A question",
+{"v":1,"app":"smu","kind":"needs_you","pc":"a1b2c3d4e5f60718","pc_name":"Office PC",
+ "task":"t1","task_name":"Gym list","title":"Office PC needs you","body":"Gym list: A question",
  "at":"2026-11-01T00:12:31+00:00"}
 ```
   A `needs_you` the phone can answer (1.1) also carries `"question":"q_3f9a1c2b7d4e","answers":["skip","do_it"]`
@@ -229,16 +267,18 @@ masks email and IP patterns again as a second guard, but the PC's rule is what k
   `kind`: `needs_you` | `finished` | `failed` | `stopped` | `queue` | `test`. `queue` is TabGod's QueFix near-front
   alert (`"Topic":"tabgod-qf-near"`, no `task` needed: the phone opens the QueFix list). `title`/`body` are what the phone shows; the
   phone falls back to its own words when they are missing. Optional `reason`: `"quiet"` on a `stopped` push sent
-  when a PC went quiet mid-run (it may be off or crashed), e.g. title `ZBook went quiet`, body
-  `Gym list: no word from ZBook since 01:52 (it may be off or crashed)`; other reasons are ignored. Tapping an alert
-  opens the app on `pc` (and `task` when given).
+  when a PC went quiet mid-run (it may be off or crashed), e.g. title `Office PC went quiet`, body
+  `Gym list: no word from Office PC since 01:52 (it may be off or crashed)`; other reasons are ignored. (1.2) A went-quiet
+  push also carries `"since":"<ISO 8601 UTC of the PC's last word>"`; when it reads as a time the phone writes the
+  body itself, with that time on the phone's own clock (`<task>: no word from <PC> since 14:02 (it may be off or
+  crashed)`), so the sender may leave the clock out. Tapping an alert opens the app on `pc` (and `task` when given).
 - When a push fires (per task):
   - `needs_you`: `needs_you` turns true, or its reason changes while true. Body `<task>: <reason>`.
   - `finished`: a run ends with nobody left. Body `<task>: done - <done> done, <failed> failed`.
   - `failed`: a run ends on an error that stops it (not one person failing and the run going on). Body
     `<task>: stopped - <reason>`.
-  - `stopped`: the run stopped without the owner pressing Pause/Stop on that PC (e.g. the AI went away).
-  - Not on the owner's own Pause/Stop, not for each person done.
+  - `stopped`: the run stopped without the user pressing Pause/Stop on that PC (e.g. the AI went away).
+  - Not on the user's own Pause/Stop, not for each person done.
 - At most one push per task per 60 s. Inside the window keep only the newest event (needs_you beats the others) and
   send it when the window ends, if it still holds.
 - Push service answers: 201 ok; 404/410 drop that device's subscription (keep the pairing); 413 shorten the body;
@@ -258,8 +298,8 @@ PC's last answer (`lmk.v1.last`). Polls `/v1/status` every 10 s while open. Aler
 alerts" tap) asks for notification permission and, when the shared key is known from a PC paired before, calls
 `pushManager.subscribe()` in the same tap, before the pairing's network call (iOS allows both only inside a tap).
 The first PC's key comes with its pairing answer, so that subscribe follows the pairing, or the next "Turn on alerts"
-tap if the browser refuses it outside a tap. The phone then sends `PUT /v1/devices/me` with its subscription to every
-paired PC with that key. On every open, only where permission is already granted, it re-subscribes silently when the
+tap if the browser refuses it outside a tap. The phone then sends `PUT /v1/devices/me` with its subscription (and,
+from 1.2, the key it was made with) to every paired PC with that key. On every open, only where permission is already granted, it re-subscribes silently when the
 subscription is missing or was made with another key, asks each PC `GET /v1/devices` and sends it again to any PC
 whose last known endpoint differs or whose list shows `push: false` for this phone (a PC that didn't answer is tried
 again at most once a minute). A PC with a different key is sent `{"push": null}`, as are all
