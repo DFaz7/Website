@@ -283,13 +283,13 @@ svg { display: block; }
 .empty img { border-radius: 16px; }
 .empty h2 { margin: 4px 0 0; font-size: 22px; letter-spacing: -.01em; }
 .empty > p { margin: 0; color: var(--muted); max-width: 340px; line-height: 1.45; }
-.empty .steps { text-align: left; width: 100%; max-width: 380px; padding: 14px; border-radius: var(--radius-in); background: var(--card-2); }
-.empty .btn.big { margin-top: 4px; }
+.empty .steps { text-align: left; width: 100%; max-width: 460px; padding: 14px; border-radius: var(--radius-in); background: var(--card-2); }
+.empty .btn.big { margin-top: 4px; max-width: 460px; }
 /* The first-run card: Tailscale on both, the same account, then pair; notes for this kind of phone; the guide */
 .setup-steps li .btn { display: flex; width: max-content; margin-top: 8px; }
 .setup-steps a:not(.btn) { color: var(--accent); }
 .empty > .setup-later { color: var(--text); font-weight: 600; }
-.empty > .setup-note { max-width: 380px; font-size: 14px; }
+.empty > .setup-note { max-width: 460px; font-size: 14px; }
 .setup-help {
   display: grid; justify-items: center; gap: 2px; min-height: 44px; padding: 6px 12px; color: var(--accent);
   font-size: 16px; font-weight: 650; text-decoration: none;
@@ -300,6 +300,7 @@ svg { display: block; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 22px;
   border: 0; border-radius: 14px; background: var(--accent-strong); color: var(--on-accent); font-weight: 650; font-size: 16px;
+  text-decoration: none;
   transition: transform .1s, opacity .15s;
 }
 .btn:active { transform: scale(.98); }

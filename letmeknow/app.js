@@ -421,7 +421,7 @@ function renderQuefix() {
   const nodes = [];
   const top = el("div", "card detail-top");
   const line = el("div", "detail-line");
-  line.append(appBadge(pc.app), el("span", "detail-device", device));
+  line.append(appBadge(pc.app)); // the PC's name is in the top bar
   const meta = el("div", "detail-meta");
   if (q.nearCount) meta.append(el("span", "pill near", `${q.nearCount} near front`));
   meta.append(el("span", q.inOrder ? "pill on" : "pill warn", q.inOrder ? "All in order" : `${q.outOfOrderCount || q.outOfOrder.length} out of order`));
@@ -566,7 +566,7 @@ function renderDetail() {
   }
   prog.append(tiles, progressBar(t));
   const rt = rowTime(t, now, l.fetchedAt);
-  prog.append(factRow("Time left", rt.left ? (rt.left === "learning the form" ? rt.left : `about ${rt.left}`) : t.left === 0 ? (pc.app === "anyphone" ? "none: all done" : "none: everyone is done") : "not known yet"));
+  prog.append(factRow("Time left", rt.left ? (rt.left === "learning the form" || /^under /.test(rt.left) ? rt.left : `about ${rt.left}`) : t.left === 0 ? (pc.app === "anyphone" ? "none: all done" : "none: everyone is done") : "not known yet"));
   if (rt.by) prog.append(factRow("Finish", rt.by.replace(/^done by /, "about ")));
   // AnyPhone counts SIMs and texts, not people.
   prog.append(factRow(pc.app === "anyphone" ? "Per item" : "Per person", t.perPersonSeconds != null ? `about ${perPersonText(t.perPersonSeconds)}` : "not known yet"));
