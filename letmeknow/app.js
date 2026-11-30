@@ -237,7 +237,7 @@ function appSection(g, a, now) {
   }
   if (a.state === "token") sec.append(el("p", "app-hint", `${g.name} answers, but no longer knows this device. On ${g.name}, open ${APP_NAMES[a.app] || "the app"}'s Settings, Pair a phone, then tap Pair again here.`));
   if (otherKeys.has(a.key)) {
-    sec.append(el("p", "app-hint warn", `${g.name} uses a different alert key from ${setup.nameList(keyPcNames()) || "your other PCs"}, so its alerts can't reach this device. Its status still shows here.`));
+    sec.append(el("p", "app-hint warn", `${g.name} uses a different alert key from ${setup.keyFrom(keyPcNames())}, so its alerts can't reach this device. Its status still shows here.`));
   }
   if (a.state === "token") sec.append(button("Pair again", "btn small ghost fit", openAdd));
   for (const r of a.rows) {
@@ -1370,7 +1370,8 @@ function renderAlertSettings() {
   const lines = [];
   if (alertsNow === "on") {
     const keyPcs = keyPcNames();
-    for (const n of new Set(push.otherKeyPcs(state.pcs).map(pcName))) lines.push(setup.keyWarning(n, keyPcs));
+    const others = push.otherKeyPcs(state.pcs).map(pcName);
+    if (others.length) lines.push(setup.keyWarning(others, keyPcs));
     const none = state.pcs.filter((p) => !p.vapid);
     if (none.length) lines.push(noKeyText(none));
   }
@@ -1410,7 +1411,7 @@ function renderPcList() {
     const row = el("div", "row pc-row");
     const txt = el("div", "row-text");
     txt.append(appBadge(pc.app), el("span", "sub", pc.url.replace(/^https?:\/\//, "")));
-    if (other.has(pc.key)) txt.append(el("span", "sub warn", "Different alert key: its alerts can't reach this device"));
+    if (other.has(pc.key)) txt.append(el("span", "sub warn", "Different alert key: no alerts here"));
     const actions = el("div", "row-actions");
     actions.append(
       button("Devices", "btn small ghost", (e) => toggleDevices(pc, row, e.currentTarget)),

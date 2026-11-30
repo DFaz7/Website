@@ -126,6 +126,10 @@ test("a different alert key: says which PCs' alerts reach this device, and that 
   assert.match(w, /A device gets alerts from one alert key only: alerts from your laptop and the office PC reach it\./);
   assert.match(w, /status still shows here/);
   assert.doesNotMatch(w, /Use one alert key/);
+  // several PCs with another key: one warning for all of them; many PCs with the key: "your other PCs"
+  const many = setup.keyWarning(["Farm PC", "Back room PC"], ["A", "B", "C"]);
+  assert.match(many, /^Farm PC and Back room PC use a different alert key from your other PCs, so their alerts can't reach this device\./);
+  assert.match(many, /Their status still shows here\.$/);
 });
 
 test("Settings shows the key warning as its own amber line, apart from the alerts note", () => {

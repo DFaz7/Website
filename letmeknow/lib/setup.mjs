@@ -84,10 +84,19 @@ export function nameList(names) {
   return u.length < 2 ? u[0] || "" : `${u.slice(0, -1).join(", ")} and ${u[u.length - 1]}`;
 }
 
-// A PC whose alerts can't reach this device (its alert key isn't the one this device subscribes with): the warning
-// and the next step. `keyPcs` are the PCs whose alerts do reach it.
-export function keyWarning(device, keyPcs) {
-  const from = nameList(keyPcs) || "your other PCs";
-  return `${device} uses a different alert key from ${from}, so its alerts can't reach this device. `
-    + `A device gets alerts from one alert key only: alerts from ${from} reach it. ${device}'s status still shows here.`;
+// PCs whose alerts can't reach this device (their alert key isn't the one it subscribes with): one warning with the
+// next step. `others` are those PCs (a name or a list), `keyPcs` the PCs whose alerts do reach it.
+export function keyWarning(others, keyPcs) {
+  const list = [...new Set([others].flat().filter(Boolean))];
+  const one = list.length === 1;
+  const who = nameList(list);
+  const from = keyFrom(keyPcs);
+  return `${who} ${one ? "uses" : "use"} a different alert key from ${from}, so ${one ? "its" : "their"} alerts can't reach this device. `
+    + `A device gets alerts from one alert key only: alerts from ${from} reach it. ${one ? `${who}'s status` : "Their status"} still shows here.`;
+}
+
+// The PCs whose alerts reach this device, named when there are one or two, else "your other PCs".
+export function keyFrom(keyPcs) {
+  const u = [...new Set(keyPcs.filter(Boolean))];
+  return u.length && u.length <= 2 ? nameList(u) : "your other PCs";
 }
