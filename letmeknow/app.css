@@ -67,7 +67,9 @@
 }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; background: var(--bg); }
+/* The screen slide moves a screen 28 px sideways for a moment: the page itself never grows wider for it (a phone
+   would zoom the whole page out to fit) */
+html { -webkit-text-size-adjust: 100%; background: var(--bg); overflow-x: hidden; }
 body {
   margin: 0;
   min-height: 100vh;
