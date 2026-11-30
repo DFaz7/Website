@@ -1,6 +1,6 @@
 // Let Me Know service worker: the app shell offline, updates, and alerts.
 // VERSION must match app.js; a change here is what makes phones pick up a new version.
-const VERSION = "2.3.1";
+const VERSION = "2.4.0";
 const CACHE = `lmk-${VERSION}`;
 const LOCAL = ["localhost", "127.0.0.1"].includes(self.location.hostname);
 const SHELL = [
@@ -19,13 +19,14 @@ const SHELL = [
   "lib/status.mjs",
   "lib/store.mjs",
   "lib/tokens.mjs",
-  "vendor/jsqr.js",
   "manifest.webmanifest",
   "icons/icon.svg",
   "icons/icon-192.png",
   "icons/badge-96.png",
   "icons/apple-touch-icon.png",
 ];
+// Kept on first use instead of at install (see the fetch handler).
+const LAZY = ["vendor/jsqr.js"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -61,7 +62,11 @@ self.addEventListener("fetch", (event) => {
       const hit = await cache.match(key, { ignoreSearch: req.mode === "navigate" });
       if (hit) return hit;
       try {
-        return await fetch(req);
+        const res = await fetch(req);
+        // The QR decoder (257 KB, only where the browser has no BarcodeDetector) isn't fetched up front: it is kept the
+        // first time the scanner loads it, so it works offline from then on.
+        if (LAZY.some((f) => url.pathname.endsWith(`/${f}`)) && res.ok) await cache.put(req, res.clone());
+        return res;
       } catch {
         return (await cache.match("index.html")) || Response.error();
       }

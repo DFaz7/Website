@@ -305,7 +305,7 @@ svg { display: block; }
 .btn:active { transform: scale(.98); }
 .btn.big { min-height: 54px; font-size: 17px; border-radius: 15px; }
 .btn.ghost { background: var(--accent-soft); color: var(--accent); }
-.btn.small { min-height: 36px; padding: 0 14px; border-radius: 10px; font-size: 15px; }
+.btn.small { min-height: 44px; padding: 0 14px; font-size: 15px; }
 .btn.danger { background: var(--red-soft); color: var(--red); }
 .btn.light { background: rgba(255, 255, 255, .2); color: #fff; }
 .btn.wide { width: 100%; }
@@ -349,17 +349,18 @@ svg { display: block; }
 .row-actions { display: flex; gap: 8px; flex: none; }
 .pc-list-head { justify-content: flex-start; gap: 10px; min-height: 52px; }
 .pc-list-head .row-name { font-size: 17px; font-weight: 700; }
-.pc-row { flex-wrap: wrap; row-gap: 8px; border-top: 0 !important; padding-top: 2px; padding-bottom: 12px; }
-.pc-row .row-text { flex: 1 1 170px; }
-.pc-row .detail-line .sub { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pc-row .row-actions { margin-left: auto; }
+/* One row per app: its badge with the address under it (wrapping inside its column), the buttons beside them */
+.pc-row { border-top: 0 !important; padding-top: 2px; padding-bottom: 12px; }
+.pc-row .row-text { flex: 1 1 auto; gap: 4px; justify-items: start; }
+.pc-row .row-text .sub { margin: 0; white-space: normal; overflow-wrap: anywhere; }
+.pc-row .row-actions .btn { padding: 0 12px; }
 .about { text-align: center; font-size: 13px; color: var(--muted); margin: 16px 0 0; }
 .devs { padding: 0 var(--pad) 8px; border-top: 1px solid var(--line); }
 .devs .row { padding: 8px 0; min-height: 48px; }
 .devs .muted { padding: 12px 0 4px; }
 
 .seg { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--tile); gap: 2px; }
-.seg button { border: 0; background: transparent; min-height: 34px; min-width: 64px; padding: 0 14px; border-radius: 8px; font-size: 15px; font-weight: 600; color: var(--muted); }
+.seg button { border: 0; background: transparent; min-height: 44px; min-width: 64px; padding: 0 14px; border-radius: 8px; font-size: 15px; font-weight: 600; color: var(--muted); }
 .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .25); }
 
 .form { padding: var(--pad); display: grid; gap: 8px; }
@@ -468,12 +469,20 @@ svg { display: block; }
   .top h1 { font-size: 34px; }
 }
 
-/* iPad and wider: PC cards side by side */
-@media (min-width: 900px) {
+/* A long task name gets a third line where the phone is wide enough to read it */
+@media (min-width: 430px) {
+  .task-name { -webkit-line-clamp: 3; }
+}
+
+/* iPad (portrait too) and wider: PC cards in two columns, each column packed from the top (app.js puts each card in
+   the shorter one), so a tall card never leaves a hole beside it */
+@media (min-width: 760px) {
   .view.home { max-width: 1040px; }
   .list { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .list-col { display: grid; gap: var(--gap); align-content: start; min-width: 0; }
   .list > .empty, .list > .add-more { grid-column: 1 / -1; }
   .list > .add-more { max-width: 480px; justify-self: center; }
+  .list > .empty { width: 100%; max-width: 640px; justify-self: center; }
 }
 
 @media (prefers-reduced-motion: reduce) {

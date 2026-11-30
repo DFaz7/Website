@@ -42,9 +42,13 @@ export function resultOf(answer, { data = null, error = null } = {}, device = "t
 // What the detail view shows for a task's question: the buttons (none while one is being sent, or once one went
 // through) and the result line. `q` is the task's detail.question (or null), `r` the last answer sent for this task
 // ({ question, answer, state: "sending" | "ok" | "error", text }) or null.
+// The buttons go I'll do it (the main one), Retry, then Skip this person last, whatever order the PC listed them in:
+// the step that can't be undone is never the first one under the thumb.
+const ORDER = ["do_it", "retry", "skip"];
 export function answerView(q, r) {
   const mine = r && q && r.question === q.id;
   const result = r && (mine || !q) ? { state: r.state, text: r.text } : null;
-  const buttons = q && !(mine && (r.state === "sending" || r.state === "ok")) ? q.answers.map((a) => ({ answer: a, label: LABELS[a] })) : [];
+  const buttons = q && !(mine && (r.state === "sending" || r.state === "ok"))
+    ? [...q.answers].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).map((a) => ({ answer: a, label: LABELS[a] })) : [];
   return { buttons, result };
 }

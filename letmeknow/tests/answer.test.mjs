@@ -54,7 +54,7 @@ test("a refusal shows the PC's own words, masked; otherwise plain words for what
 
 test("the detail view: buttons for an open question; none while one is on its way or once it went through", () => {
   const q = { id: Q, answers: ["skip", "do_it"] };
-  assert.deepEqual(answerView(q, null), { buttons: [{ answer: "skip", label: "Skip this person" }, { answer: "do_it", label: "I'll do it" }], result: null });
+  assert.deepEqual(answerView(q, null), { buttons: [{ answer: "do_it", label: "I'll do it" }, { answer: "skip", label: "Skip this person" }], result: null });
   assert.deepEqual(answerView(q, { question: Q, state: "sending", text: "Sending…" }), { buttons: [], result: { state: "sending", text: "Sending…" } });
   assert.deepEqual(answerView(q, { question: Q, state: "ok", text: "Skipped" }).buttons, []);
   // refused: the buttons again, with why

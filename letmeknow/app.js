@@ -14,7 +14,7 @@ import {
   reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.3.1";
+export const VERSION = "2.4.0";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -34,6 +34,7 @@ let otherKeys = new Set(); // PCs whose alert key isn't this device's (their ale
 let reachWhy = new Map(); // pc key -> why it can't be reached (lib/setup.mjs reachCauses), once /v1/hello has said
 let lastNeeds = 0;
 const platform = setup.platformOf(navigator.userAgent, navigator.maxTouchPoints || 0);
+const wide = matchMedia("(min-width: 760px)"); // two columns of cards (app.css)
 const sent = new Map(); // "<pc key>/<task id>" -> the last answer sent for that task: { question, answer, state, text }
 
 // Alerts
@@ -326,9 +327,26 @@ function renderList() {
     return;
   }
   otherKeys = new Set(push.otherKeyPcs(state.pcs).map((p) => p.key));
-  const nodes = buildGroups(entries(), now).map((g) => pcCard(g, now));
-  nodes.push(button("Add a PC", "btn ghost wide add-more", openAdd));
-  list.replaceChildren(...nodes);
+  const cards = buildGroups(entries(), now).map((g) => pcCard(g, now));
+  const add = button("Add a PC", "btn ghost wide add-more", openAdd);
+  if (wide.matches && cards.length > 1) {
+    // Two columns, each card in the shorter one so far: no hole beside a tall card, and the first two cards (the
+    // most urgent) side by side at the top. Measured in the left column first; both columns are as wide.
+    const a = el("div", "list-col"), b = el("div", "list-col");
+    list.replaceChildren(a, b, add);
+    a.append(...cards);
+    const heights = cards.map((c) => c.offsetHeight);
+    let ha = 0, hb = 0;
+    cards.forEach((c, i) => {
+      if (ha <= hb) {
+        a.append(c);
+        ha += heights[i];
+      } else {
+        b.append(c);
+        hb += heights[i];
+      }
+    });
+  } else list.replaceChildren(...cards, add);
   $("summary").hidden = false;
   if (had) {
     const again = [...list.querySelectorAll("[data-row]")].find((n) => n.dataset.row === had);
@@ -488,9 +506,10 @@ function renderDetail() {
   }
   const device = pcName(pc);
 
+  // The PC's name is in the top bar (openDetail); here only the app's badge.
   const top = el("div", "card detail-top");
   const line = el("div", "detail-line");
-  line.append(appBadge(pc.app), el("span", "detail-device", device));
+  line.append(appBadge(pc.app));
   const st = taskState(t);
   const pill = el("span", t.needsYou ? "pill red" : t.running ? "pill on" : "pill", st);
   const name = el("h2", "detail-task", t.name);
@@ -1308,7 +1327,7 @@ function setupAdd() {
     e.preventDefault();
     const url = normalizeAddress($("f-address").value, knownSuffix());
     const code = normalizeCode($("f-code").value);
-    if (!url) return message("Type the PC's address as shown on the PC, like zbook.tail1234.ts.net.");
+    if (!url) return message("Type the PC's address as shown on the PC, like my-pc.tail1234.ts.net.");
     if (!code) return message("The code has 8 letters and numbers, like K7Q2-9XMP.");
     scanned = null;
     pairTap({ url, code, app: null, pc: "", name: "" }, true);
@@ -1390,9 +1409,7 @@ function renderPcList() {
     }
     const row = el("div", "row pc-row");
     const txt = el("div", "row-text");
-    const line = el("div", "detail-line");
-    line.append(appBadge(pc.app), el("span", "sub", pc.url.replace(/^https?:\/\//, "")));
-    txt.append(line);
+    txt.append(appBadge(pc.app), el("span", "sub", pc.url.replace(/^https?:\/\//, "")));
     if (other.has(pc.key)) txt.append(el("span", "sub warn", "Different alert key: its alerts can't reach this device"));
     const actions = el("div", "row-actions");
     actions.append(
@@ -1572,6 +1589,7 @@ function init() {
     // no history here
   }
   applyTheme();
+  wide.addEventListener("change", renderList);
   setupAdd();
   setupSettings();
   setupPull();
