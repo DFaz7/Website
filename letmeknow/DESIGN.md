@@ -81,6 +81,14 @@ the user is needed. Served by GitHub Pages at `https://dmftrading.co.uk/letmekno
     to the shared guide (`lib/setup.mjs` holds its address). When a PC gives no answer the app asks each failed PC's
     `GET /v1/hello` and compares with the PCs that did answer, to say which of these it is: no network on the phone,
     Tailscale off on the phone, that PC (or its app) off, or the app slow to answer.
+11. **One pairing adds the rest (1.3, `lib/network.mjs`):** the phone keeps one random id (`phoneId`, 16 hex) and
+    sends it with each pairing. After a pairing, on open and every 10 minutes it asks each paired app for
+    `GET /v1/network` (every Let Me Know app on the PCs of the same Tailscale account) and pairs the ones it lacks with
+    `POST /v1/pair {"own":true}`, which an app allows only for a device of its own Tailscale login (from Tailscale
+    Serve's login header, never from what the phone says). Removing an app on the phone hides it (Settings, Hidden
+    apps, Show again); an entry refused with 401 is never re-paired by itself, so a phone removed on a PC stays
+    removed. When the PCs of one account move to one shared alert key, the phone subscribes again with it (on
+    iPhone: "Alerts need turning on again", Turn on). PROTOCOL.md, The owner's apps, has the wire format.
 
 ## One-time setup
 
