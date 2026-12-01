@@ -580,7 +580,14 @@ def make_handler(pc: FakePC, origins: set[str]):
                     target = did if target == "me" else target
                     if target not in pc.devices:
                         return self.send(404, {"error": "unknown device"})
-                    log(f"[{pc.name} {pc.app}] removed {pc.devices.pop(target)['name']}")
+                    gone = pc.devices.pop(target)
+                    log(f"[{pc.name} {pc.app}] removed {gone['name']}")
+                    # 1.3: another device removing one with a phone id removes that phone on every app of the
+                    # owner's PCs (this one's forgotten list, then forget on the others that are on); /me does not
+                    if not LEGACY and target != did and gone.get("phone"):
+                        for x in ALL:
+                            if x is pc or not x.mute:
+                                x.forget(gone["phone"])
                     return self.send(200, {"ok": True})
                 return self.send(404, {"error": "not found"})
 
