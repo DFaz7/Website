@@ -39,11 +39,13 @@ A phone and iPad web app that shows SMU, TabGod and AnyPhone status on each pair
 published with the rest of the site at `/letmeknow/`. `letmeknow/DESIGN.md` explains how it works and
 `letmeknow/PROTOCOL.md` is what each PC must answer.
 
-- Tests: `node --test letmeknow/tests/status.test.mjs letmeknow/tests/push.test.mjs letmeknow/tests/phone.test.mjs letmeknow/tests/quefix.test.mjs letmeknow/tests/nav.test.mjs letmeknow/tests/answer.test.mjs letmeknow/tests/anyphone.test.mjs letmeknow/tests/setup.test.mjs letmeknow/tests/screens.test.mjs`
+- Tests: `node --test letmeknow/tests/status.test.mjs letmeknow/tests/push.test.mjs letmeknow/tests/phone.test.mjs letmeknow/tests/quefix.test.mjs letmeknow/tests/nav.test.mjs letmeknow/tests/answer.test.mjs letmeknow/tests/anyphone.test.mjs letmeknow/tests/setup.test.mjs letmeknow/tests/screens.test.mjs letmeknow/tests/network.test.mjs`
   (the same as `node --test letmeknow/tests/*.test.mjs`).
 - Try it locally: `python letmeknow/dev/mock_pc.py`, then open `http://localhost:8765/letmeknow/`, choose Add a PC,
   Type the address and code instead, and use an address and code the script prints. The fake PCs listen on 8791 to
-  8803 (the last one never answers). `--legacy` makes them answer as protocol 1.1 PCs (no alert-key fields);
+  8803 (the last one never answers). `--legacy` makes them answer as protocol 1.1 PCs (no alert-key fields, no 1.3);
+  `--own` counts every request as one from the owner's own device, so after one pairing the phone adds the other
+  fake apps by itself (protocol 1.3; `GET /dev/own?on=1` turns it on while running);
   `--normal-priority` keeps the script at normal priority (for timings).
 - What every control does: with the script running, `node letmeknow/dev/controls.mjs` (headless Edge, about 40
   minutes) lists every control on every screen and state (`dev/states.mjs`), presses each one and compares what
