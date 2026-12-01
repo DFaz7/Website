@@ -685,6 +685,7 @@ def main() -> None:
     ap.add_argument("--legacy", action="store_true", help="answer as a protocol 1.1 PC (no alert-key fields)")
     ap.add_argument("--normal-priority", action="store_true", help="don't lower this process's priority")
     ap.add_argument("--pc-offset", type=int, default=0, help="add this to every PC's port (a second copy beside the first)")
+    ap.add_argument("--host", default="127.0.0.1", help="the loopback address to listen on (a copy beside the first uses 127.0.0.2)")
     ap.add_argument("--root", help="the folder served as the site (default: this repository)")
     a = ap.parse_args()
     QUIET = a.quiet
@@ -695,13 +696,13 @@ def main() -> None:
     root = a.root or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     servers = []
     if a.port:
-        servers.append(Server(("127.0.0.1", a.port), site_handler(root)))
+        servers.append(Server((a.host, a.port), site_handler(root)))
         log(f"site: http://localhost:{a.port}/letmeknow/")
     ALL.extend(fake_pcs())
     for pc in ALL:
         pc.port += a.pc_offset
     for pc in ALL:
-        servers.append(Server(("127.0.0.1", pc.port), make_handler(pc, origins)))
+        servers.append(Server((a.host, pc.port), make_handler(pc, origins)))
         log(f"[{pc.name} {pc.app} :{pc.port}] address {pc.url()}  pairing code {pc.code}")
     for s in servers:
         s.daemon_threads = True

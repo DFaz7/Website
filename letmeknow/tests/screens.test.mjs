@@ -108,7 +108,9 @@ test("text wraps without one word alone on a line: pretty for text, balanced for
 
 test("wide screens: one card sits centred at a readable width, an odd last card goes under both columns, the first-run card is as wide as the header", () => {
   const css = read("../app.css"), js = read("../app.js");
-  assert.match(css, /\.list > \.pc\.solo, \.list > \.pc\.span-all \{ grid-column: 1 \/ -1; width: min\(100%, 640px\); justify-self: center; \}/);
+  assert.match(css, /\.list > \.pc\.solo, \.list > \.pc\.span-all \{ grid-column: 1 \/ -1; justify-self: center; \}/);
+  assert.match(css, /\.pc\.span-all \{ width: calc\(\(100% - var\(--gap\)\) \/ 2\); \}/);
+  assert.match(css, /\.view\.home\.solo \.top, \.view\.home\.solo \.alert-slot/);
   assert.match(css, /\.list > \.empty \{ width: 100%; \}/);
   assert.match(js, /cards\.length % 2 \? cards\.pop\(\) : null/);
   assert.match(js, /cards\.length === 1\) cards\[0\]\.classList\.add\("solo"\)/);

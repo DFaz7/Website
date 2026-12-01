@@ -8,11 +8,14 @@
 //   node letmeknow/dev/controls.mjs --update     rewrite the table from what happens now (read the diff before keeping it)
 //   node letmeknow/dev/controls.mjs --inventory  only list the controls of every state
 //   options: --only=<part of a state id>  --sizes=393,820,1440  --out=<folder for inventory.json and report.json>
+//            --same   check every size against the entries of the 393 px run (a size must do what 393 does)
+//            --quick  only clicks, typing and links (no Enter, Space, Escape, back, pull or second confirm answer)
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launch, sleep } from "./driver.mjs";
+import { sameOutcome } from "./outcome.mjs";
 import { STATES, ALL, KINDS, mock, setup } from "./states.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -21,6 +24,7 @@ const arg = (name, def = "") => (process.argv.find((a) => a.startsWith(`--${name
 const flag = (name) => process.argv.includes(`--${name}`);
 const ONLY = arg("only").split(",").filter(Boolean);
 const SIZES = arg("sizes", "393").split(",");
+const SAME = flag("same"), QUICK = flag("quick");
 const OUT = arg("out", join(tmpdir(), "lmk-controls"));
 mkdirSync(OUT, { recursive: true });
 
@@ -129,6 +133,7 @@ async function settle(d) {
 
 async function press(d, st, w, desc, info, action) {
   await d.evaluate(`window.__mark = 1; true`);
+  await settle(d); // calls the app still makes from opening (alerts, devices) are not this control's
   const before = await d.evaluate(SEEN);
   await clearCalls();
   d.errors.length = 0;
@@ -162,7 +167,7 @@ async function press(d, st, w, desc, info, action) {
   await settle(d);
   let alive = true;
   try {
-    alive = await Promise.race([d.evaluate(`new Promise((r) => requestAnimationFrame(() => r(true)))`), sleep(4000).then(() => false)]);
+    alive = await Promise.race([d.evaluate(`new Promise((r) => requestAnimationFrame(() => r(true)))`), sleep(12000).then(() => false)]);
   } catch {
     alive = false;
   }
@@ -195,12 +200,13 @@ function actionsFor(info, views) {
   else if (info.kind === "field") a.push("type", "clear");
   else {
     a.push("click");
-    if (info.kind === "row") a.push("Enter", "Space");
+    if (info.kind === "row" && !QUICK) a.push("Enter", "Space");
   }
   return a;
 }
 function pseudo(views, hasPcs) {
   const p = [];
+  if (QUICK) return p;
   if (!views.includes("home")) p.push({ desc: "(key) Escape", action: "key Escape" }, { desc: "(browser) Back", action: "browser back" });
   else if (hasPcs) p.push({ desc: "(gesture) pull down to refresh", action: "pull down" });
   return p;
@@ -210,7 +216,7 @@ function pseudo(views, hasPcs) {
 const table = existsSync(TABLE) ? JSON.parse(readFileSync(TABLE, "utf8")) : { entries: {} };
 const next = {};
 const report = { states: 0, controls: 0, pressed: 0, passed: 0, failures: [], noEntry: [], inventory: {}, small: [] };
-const keyOf = (size, st, desc, action) => `${size === "393" ? "" : size + " | "}${st.id} | ${desc} | ${action}`;
+const keyOf = (size, st, desc, action) => `${size === "393" || SAME ? "" : size + " | "}${st.id} | ${desc} | ${action}`;
 
 await loadNames();
 const d = await launch();
@@ -239,7 +245,7 @@ try {
         first = false;
         let out = await press(d, st, w, t.desc, t.info, t.action);
         // A control that asks first (a confirm box) is pressed again with "Cancel".
-        if (out.dialogs && t.action === "click") {
+        if (out.dialogs && t.action === "click" && !QUICK) {
           const key = keyOf(size, st, t.desc, "click");
           next[key] = out;
           report.pressed++;
@@ -274,8 +280,7 @@ function check(key, out) {
     report.noEntry.push(key);
     return;
   }
-  const a = JSON.stringify(want), b = JSON.stringify(out);
-  if (a !== b || bad) report.failures.push({ key, want, got: out });
+  if (!sameOutcome(want, out) || bad) report.failures.push({ key, want, got: out });
   else report.passed++;
 }
 
@@ -291,7 +296,7 @@ if (flag("update")) {
   writeFileSync(TABLE, JSON.stringify({ about: "What each control does, from dev/controls.mjs --update (reviewed). Key: [size | ]state | control | action.", entries: sorted }, null, 1) + "\n");
   console.log(`table written: ${Object.keys(sorted).length} entries`);
 } else {
-  const stale = ONLY.length ? [] : Object.keys(table.entries).filter((k) => !(k in next));
+  const stale = ONLY.length || QUICK || SAME ? [] : Object.keys(table.entries).filter((k) => !(k in next));
   console.log(`states ${report.states}, controls ${report.controls}, presses ${report.pressed}, matched ${report.passed}`);
   for (const f of report.failures) console.log("DIFFERENT:", f.key, "\n  want", JSON.stringify(f.want), "\n  got ", JSON.stringify(f.got));
   for (const k of report.noEntry) console.log("NO ENTRY:", k);

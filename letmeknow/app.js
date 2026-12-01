@@ -330,6 +330,7 @@ function renderList() {
   const now = Date.now();
   if (!state.pcs.length) {
     list.replaceChildren(emptyState());
+    $("home").classList.remove("solo");
     $("summary").hidden = true;
     tick();
     return;
@@ -362,6 +363,7 @@ function renderList() {
     list.replaceChildren(...cards, add);
   }
   $("summary").hidden = false;
+  $("home").classList.toggle("solo", wide.matches && cards.length === 1);
   if (had) {
     const again = [...list.querySelectorAll("[data-row]")].find((n) => n.dataset.row === had);
     if (again) again.focus({ preventScroll: true });

@@ -69,7 +69,8 @@ export async function launch() {
   const profile = mkdtempSync(join(tmpdir(), "lmk-edge-"));
   const edge = spawn(EDGE, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--remote-debugging-port=0",
     `--user-data-dir=${profile}`, "--no-first-run", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
-    "--autoplay-policy=no-user-gesture-required", "--renderer-process-limit=2", "about:blank"], { stdio: "ignore" });
+    "--autoplay-policy=no-user-gesture-required", "--renderer-process-limit=2",
+    ...(process.env.LMK_HOSTIP ? [`--host-resolver-rules=MAP localhost ${process.env.LMK_HOSTIP}`] : []), "about:blank"], { stdio: "ignore" });
   let ws, id = 0, hookId = null, closed = false;
   const waiting = new Map();
   const listeners = [];

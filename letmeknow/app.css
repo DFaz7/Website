@@ -289,7 +289,7 @@ svg { display: block; }
 .empty .steps { text-align: left; width: 100%; max-width: 460px; padding: 14px; border-radius: var(--radius-in); background: var(--card-2); }
 .empty .btn.big { margin-top: 4px; max-width: 460px; }
 /* The first-run card: Tailscale on both, the same account, then pair; notes for this kind of phone; the guide */
-.setup-steps li .btn { display: flex; width: max-content; margin-top: 8px; }
+.setup-steps li .btn { display: flex; width: max-content; max-width: 100%; margin-top: 8px; text-align: center; }
 .setup-steps a:not(.btn) { color: var(--accent); }
 .empty > .setup-later { color: var(--text); font-weight: 600; }
 .empty > .setup-note { max-width: 460px; font-size: 14px; }
@@ -366,6 +366,7 @@ svg { display: block; }
 .pc-row .row-actions .btn { padding: 0 12px; }
 .about { text-align: center; font-size: 13px; color: var(--muted); margin: 16px 0 0; }
 .devs { padding: 0 var(--pad) 8px; border-top: 1px solid var(--line); }
+.devs + .row { border-top: 1px solid var(--line); }
 .devs .row { padding: 8px 0; min-height: 48px; justify-content: flex-start; gap: 10px; }
 .devs .row > span:not(.pc-icon) { flex: 1; min-width: 0; }
 .devs .muted { padding: 12px 0 4px; }
@@ -508,7 +509,11 @@ body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-botto
   .list > .add-more { max-width: 480px; justify-self: center; }
   .list > .empty { width: 100%; } /* the first-run card is as wide as the header above it */
   /* One PC: its card in the middle at a readable width. An odd last card: centred under the two columns */
-  .list > .pc.solo, .list > .pc.span-all { grid-column: 1 / -1; width: min(100%, 640px); justify-self: center; }
+  .list > .pc.solo, .list > .pc.span-all { grid-column: 1 / -1; justify-self: center; }
+  .list > .pc.solo { width: min(100%, 640px); }
+  .list > .pc.span-all { width: calc((100% - var(--gap)) / 2); } /* as wide as one column */
+  /* With one PC the header, the alerts step and the card share its width */
+  .view.home.solo .top, .view.home.solo .alert-slot { width: min(100%, 640px); margin-left: auto; margin-right: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {

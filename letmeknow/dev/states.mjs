@@ -7,6 +7,8 @@ import { ORIGIN, SITE, sleep } from "./driver.mjs";
 export const ALL = [8791, 8792, 8793, 8794, 8795, 8796, 8797, 8798, 8799, 8800, 8801]; // 11 apps on 8 PCs
 export const KINDS = [8802]; // one SMU PC with every kind of wait
 const DEVICE = "iPhone";
+// Where this script reaches the mock; LMK_HOSTIP when the browser and the mock use another loopback address (see driver.mjs).
+const HOST = process.env.LMK_HOSTIP || "localhost";
 
 export const shown = (id) => `!document.getElementById(${JSON.stringify(id)}).hidden`;
 const LIST_READY = `(() => { const s = document.getElementById("summary"); const l = document.getElementById("list");
@@ -14,13 +16,13 @@ const LIST_READY = `(() => { const s = document.getElementById("summary"); const
 const DETAIL_SHOWN = `!document.getElementById("detail").hidden && !!document.querySelector("#detail-body .card")`;
 
 export async function mock(port, path) {
-  return (await fetch(`http://localhost:${port}${path}`)).json();
+  return (await fetch(`http://${HOST}:${port}${path}`)).json();
 }
 
 // Pairs this test phone with a mock PC straight through its API and returns the entry the app keeps for it.
 async function pairNode(port) {
   const { code } = await mock(port, "/dev/code");
-  const r = await (await fetch(`http://localhost:${port}/v1/pair`, { method: "POST", headers: { "Content-Type": "application/json" },
+  const r = await (await fetch(`http://${HOST}:${port}/v1/pair`, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code, device_name: DEVICE }) })).json();
   if (!r.token) throw new Error(`pairing with :${port} failed: ${JSON.stringify(r)}`);
   return { key: `${r.app}:${r.pc.id}`, app: r.app, url: `http://localhost:${port}`, pc: r.pc.id, name: r.pc.name, token: r.token,
@@ -76,7 +78,7 @@ export function world(d, paired) {
   w.refreshNow = () => d.evaluate(`document.dispatchEvent(new Event("visibilitychange"))`);
   w.settings = () => w.click("#open-settings", shown("settings"));
   w.answerNode = async (port, taskQuestion, answer) => {
-    const r = await fetch(`http://localhost:${port}/v1/answer`, { method: "POST",
+    const r = await fetch(`http://${HOST}:${port}/v1/answer`, { method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${paired[port].token}` },
       body: JSON.stringify({ question: taskQuestion, answer }) });
     return r.status;
@@ -121,7 +123,7 @@ state("add-typed-no-code", { ports: [8791], steps: async (w) => {
 state("pair-wrong-code", { ports: [8791], steps: (w) => w.typePair("http://localhost:8793", "AAAA-BBBB") });
 state("pair-too-many-tries", { ports: [8791], steps: async (w) => {
   for (let i = 0; i < 6; i++) {
-    await fetch("http://localhost:8793/v1/pair", { method: "POST", headers: { "Content-Type": "application/json" },
+    await fetch(`http://${HOST}:8793/v1/pair`, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code: "ZZZZ-ZZZZ", device_name: "probe" }) });
   }
   const { code } = await mock(8793, "/dev/code");
