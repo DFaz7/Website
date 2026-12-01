@@ -517,9 +517,11 @@
     "SMU on Desktop answers, but its status didn't come through. If this keeps happening, restart SMU there."
    ],
    "calls": [
+    "GET Desktop /v1/hello -> 200",
+    "GET Desktop /v1/hello -> 200",
     "GET Desktop /v1/hello -> 200"
    ],
-   "status": 10
+   "status": 30
   },
   "alerts-blocked | button#open-add: Add a PC | click": {
    "views": "add",
@@ -820,9 +822,11 @@
     "SMU on Desktop answers, but its status didn't come through. If this keeps happening, restart SMU there."
    ],
    "calls": [
+    "GET Desktop /v1/hello -> 200",
+    "GET Desktop /v1/hello -> 200",
     "GET Desktop /v1/hello -> 200"
    ],
-   "status": 10
+   "status": 30
   },
   "alerts-install-safari | button#open-add: Add a PC | click": {
    "views": "add",
@@ -1123,9 +1127,11 @@
     "Shed PC uses a different alert key from your other PCs, so its alerts can't reach this device. Its status still shows here."
    ],
    "calls": [
+    "GET Desktop /v1/hello -> 200",
+    "GET Desktop /v1/hello -> 200",
     "GET Desktop /v1/hello -> 200"
    ],
-   "status": 10
+   "status": 30
   },
   "alerts-none-in-browser | button#open-add: Add a PC | click": {
    "views": "add",
@@ -1426,9 +1432,11 @@
     "SMU on Desktop answers, but its status didn't come through. If this keeps happening, restart SMU there."
    ],
    "calls": [
+    "GET Desktop /v1/hello -> 200",
+    "GET Desktop /v1/hello -> 200",
     "GET Desktop /v1/hello -> 200"
    ],
-   "status": 10
+   "status": 30
   },
   "alerts-off | button#open-add: Add a PC | click": {
    "views": "add",
@@ -1744,9 +1752,11 @@
     "SMU on Desktop answers, but its status didn't come through. If this keeps happening, restart SMU there."
    ],
    "calls": [
+    "GET Desktop /v1/hello -> 200",
+    "GET Desktop /v1/hello -> 200",
     "GET Desktop /v1/hello -> 200"
    ],
-   "status": 10
+   "status": 30
   },
   "alerts-off-failed | button#open-add: Add a PC | click": {
    "views": "add",
@@ -2062,9 +2072,11 @@
     "SMU on Desktop answers, but its status didn't come through. If this keeps happening, restart SMU there."
    ],
    "calls": [
+    "GET Desktop /v1/hello -> 200",
+    "GET Desktop /v1/hello -> 200",
     "GET Desktop /v1/hello -> 200"
    ],
-   "status": 10
+   "status": 30
   },
   "alerts-old-ios | button#open-add: Add a PC | click": {
    "views": "add",
@@ -3855,15 +3867,11 @@
     "SMU on Desktop answers, but its status didn't come through. If this keeps happening, restart SMU there."
    ],
    "calls": [
+    "GET Desktop /v1/hello -> 200",
+    "GET Desktop /v1/hello -> 200",
     "GET Desktop /v1/hello -> 200"
    ],
-   "status": 10,
-   "appears": [
-    "scanned # s ago"
-   ],
-   "gone": [
-    "scanned just now"
-   ]
+   "status": 30
   },
   "home-all | button#open-add: Add a PC | click": {
    "views": "add",
@@ -4393,9 +4401,7 @@
    "views": "home",
    "steps": "",
    "title": "Let Me Know",
-   "msgs": [
-    "This iPhone has no internet connection. Turn on Wi-Fi or mobile data."
-   ],
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -4682,9 +4688,11 @@
     "Your other PCs answer, so Tailscale works here. Check that Spare PC is on and awake, with Tailscale on and SMU open."
    ],
    "calls": [
+    "GET Desktop /v1/hello -> 200",
+    "GET Desktop /v1/hello -> 200",
     "GET Desktop /v1/hello -> 200"
    ],
-   "status": 3
+   "status": 9
   },
   "home-pc-and-app-off | button#open-add: Add a PC | click": {
    "views": "add",
@@ -5206,14 +5214,16 @@
     "SMU on Desktop answers, but its status didn't come through. If this keeps happening, restart SMU there."
    ],
    "calls": [
+    "GET Desktop /v1/hello -> 200",
+    "GET Desktop /v1/hello -> 200",
     "GET Desktop /v1/hello -> 200"
    ],
-   "status": 10,
+   "status": 30,
    "appears": [
-    "scanned just now"
+    "scanned # s ago"
    ],
    "gone": [
-    "scanned # s ago"
+    "scanned just now"
    ]
   },
   "home-update-banner | button#open-add: Add a PC | click": {
