@@ -123,7 +123,7 @@ test("platforms: iPhone and iPad (also as Macintosh with touch), Android, others
 // ---------- The alert key ----------
 
 test("a different alert key: says which PCs' alerts reach this device, and that one device takes one key", () => {
-  assert.equal(setup.nameList(["ZBook"]), "ZBook");
+  assert.equal(setup.nameList(["Office PC"]), "Office PC");
   assert.equal(setup.nameList(["A", "B", "A", "C"]), "A, B and C");
   const w = setup.keyWarning("the farm PC", ["your laptop", "the office PC"]);
   assert.match(w, /^the farm PC uses a different alert key from your laptop and the office PC, so its alerts can't reach this device\. /);

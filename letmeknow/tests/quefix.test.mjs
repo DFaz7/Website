@@ -79,8 +79,8 @@ test("the profile number stands out, and out-of-order rows are found by number o
 });
 
 test("the QueFix line belongs to that PC's TabGod, and stays (greyed) while the PC can't be reached", () => {
-  const entry = (key, app, extra = {}) => ({ key, app, pcId: "zb", device: "ZBook", fetchedAt: NOW, okAt: NOW,
-    error: "", status: normalizeStatus({ app, device: { name: "ZBook" }, tasks: [], quefix: QF }), ...extra });
+  const entry = (key, app, extra = {}) => ({ key, app, pcId: "zb", device: "Office PC", fetchedAt: NOW, okAt: NOW,
+    error: "", status: normalizeStatus({ app, device: { name: "Office PC" }, tasks: [], quefix: QF }), ...extra });
   const [g] = buildGroups([entry("smu:zb", "smu"), entry("tabgod:zb", "tabgod")], NOW);
   assert.deepEqual(g.apps.map((a) => [a.app, !!a.quefix]), [["smu", false], ["tabgod", true]]);
   const [off] = buildGroups([entry("tabgod:zb", "tabgod", { error: "offline" })], NOW);
