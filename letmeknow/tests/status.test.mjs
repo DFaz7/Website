@@ -369,7 +369,7 @@ test("kind: from the detail, else from SMU's own reasons; other SMU reasons are 
 
 test("what to do: plain words naming the PC, for each app and kind", () => {
   const todo = (app, reason, device = "ZBook", detail) => S.whatToDo(app, one({ needs_you: true, needs_you_reason: reason, detail }), device);
-  assert.equal(todo("smu", "Needs attention"), "On ZBook, open SMU, press Show SMU, do the step yourself, then press Carry on.");
+  assert.equal(todo("smu", "Needs attention"), "On ZBook, open SMU and press I'll do this step, then do the step yourself.");
   assert.equal(todo("smu", "A question"), "Answer SMU's question on ZBook.");
   assert.equal(todo("smu", "IWM lost the page"), "Fix it in It Wasn't Me on ZBook; SMU carries on when It Wasn't Me moves on.");
   assert.equal(todo("smu", "Is this the form's email?"), "On ZBook, open SMU and say whether this is the form's email.");

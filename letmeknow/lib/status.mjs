@@ -364,7 +364,7 @@ export function whatToDo(app, task, device) {
   if (app !== "smu") return `Open ${APP_NAMES[app] || "the app"} on ${on} to see what it needs.`;
   switch (kindOf(app, task)) {
     case "attention":
-      return `On ${on}, open SMU, press Show SMU, do the step yourself, then press Carry on.`;
+      return `On ${on}, open SMU and press I'll do this step, then do the step yourself.`;
     case "question":
       return `Answer SMU's question on ${on}.`;
     case "email_check":
