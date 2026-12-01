@@ -1,14 +1,21 @@
-# Let Me Know - PC protocol (version 1.2)
+# Let Me Know - PC protocol (version 1.3)
 
 Version 1.1 adds answers from the phone (`detail.question`, the push's `question`/`answers`, `POST /v1/answer`).
 Version 1.2 adds the PC's alert identity: `vapid_public_key`, `identity` and `watch` in `/v1/status`, `identity` in
 the pairing answer, `vapid_public_key` (and a 409 `key` answer) on `PUT /v1/devices/me`, `since` on a went-quiet
 push, the private-network preflight header, and two reserved endpoints (`/v1/identity/*`, not served yet).
+Version 1.3 lets the owner's apps add each other (see The owner's apps): the phone's id (`phone` on `POST /v1/pair`
+and `PUT /v1/devices/me`), `"network":1` in `/v1/hello`, own pairing (`"own": true`), `GET /v1/network`,
+`POST /v1/network/forget`, a removal that reaches every app on the owner's PCs, and one alert key shared by the
+owner's PCs (`/v1/network/key`, `/v1/network/key/pem`).
 Every addition is optional, so `/v1/hello` and `/v1/status` still say `"protocol":1`: a PC that sends none of it
-works as before (no question: no answer buttons; no key fields: the phone keeps the key it got at pairing).
+works as before (no question: no answer buttons; no key fields: the phone keeps the key it got at pairing; no
+`network`: the phone pairs that app by code only). Existing endpoints, fields, error words, ports and names do not
+change.
 
 What SMU and TabGod implement on each PC so the Let Me Know web app (`https://dmftrading.co.uk/letmeknow/`) can
-show their status and get alerts. `dev/mock_pc.py` implements all of it with fake data.
+show their status and get alerts. `dev/mock_pc.py` implements all of it with fake data (1.3: nothing is the owner's
+own device there unless it runs with `--own` or `/dev/own?on=1` is set).
 
 ## Listener and transport
 
@@ -52,7 +59,9 @@ show their status and get alerts. `dev/mock_pc.py` implements all of it with fak
 
 ## Auth
 
-- `Authorization: Bearer <token>` on everything but `GET /v1/hello` and `POST /v1/pair`.
+- `Authorization: Bearer <token>` on everything but `GET /v1/hello` and `POST /v1/pair` (and, 1.3, the PC-to-PC
+  endpoints `POST /v1/network/forget`, `GET /v1/network/key` and `POST /v1/network/key/pem`, which take no token,
+  refuse any request with an `Origin` and answer only the owner's own devices).
 - Token: 32 random bytes, base64url, made at pairing. The PC stores only `sha256(token)` (hex) per device and
   compares with `hmac.compare_digest`. Wrong or missing token: 401 `{"error":"token"}` (the app then shows
   "Pair again").
@@ -63,6 +72,8 @@ show their status and get alerts. `dev/mock_pc.py` implements all of it with fak
 `{"app":"smu","protocol":1,"version":"2.7.0"}`. Nothing else: no names, no ids. When a status or pairing call gets no
 answer, the phone asks this to tell "that PC or its app is off" from "Tailscale is off on the phone" (it compares with
 the other paired PCs), so it must answer quickly and never need a token.
+- (1.3) `"network":1` when this app serves own pairing, `GET /v1/network` and `POST /v1/network/forget`:
+  `{"app":"smu","protocol":1,"version":"2.18.0","network":1}`. Still no names or ids.
 
 ### `POST /v1/pair` (no auth)
 Request `{"code":"K7Q2-9XMP","device_name":"iPhone"}`. The code is matched case-insensitively with `-`, spaces,
@@ -80,6 +91,17 @@ Errors: 400 `{"error":"bad request"}`, 403 `{"error":"code"}` (wrong, used or ex
   raw public-key bytes. `share`: this PC serves `/v1/identity/*` (false until those are built). `managed`: this PC holds the
   publisher's shared key (see Push), which is never replaced from a phone. `others`: paired devices other than the caller that
   hold a push subscription.
+- (1.3) `phone` (optional): the phone's id (see Phone id), kept on the device record as `phone`. Not the pattern:
+  400 `{"error":"bad request"}`. When this app already has a device with the same `phone`, that device is replaced:
+  its token and push subscription are gone and the new one gets a new device id (a re-add never makes a second entry
+  for one phone). A code pairing with `phone` also takes that id off this app's forgotten list (a scan always brings
+  a forgotten phone back).
+- (1.3) Own pairing: `{"own":true,"device_name":"iPhone","phone":"<phone id>"}`, no code (a `code` is ignored).
+  `phone` is required (400 without it). Allowed only when the request passes the own-device check and `phone` is not
+  on this app's forgotten list; otherwise 403 `{"error":"own"}`. The same per-minute limit as code pairing (a refused
+  own try counts as a try), the same device cap (409 `full`) and the same CORS rules. It does not touch the open
+  pairing code or its wrong-try count. The answer is exactly a code pairing's answer. The device record keeps
+  `via: "own"` or `"code"` (the PC's Settings may show "added by itself" for own).
 
 Pairing codes: the PC's Settings "Pair a phone" makes a new code each time it opens: 8 characters from
 `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, shown `XXXX-XXXX`, one use, valid 10 minutes, dead after 5 wrong tries.
@@ -98,17 +120,26 @@ Request `{"push": <PushSubscription.toJSON()> | null, "name": "iPad"}` (each key
 - (1.2) With a subscription the phone also sends `"vapid_public_key"`: the key the subscription was made with. A PC
   whose own key differs keeps nothing and answers 409 `{"error":"key","vapid_public_key":"<its key>"}`; the phone then
   keeps that key for the PC and shows it as a PC whose alerts can't reach it. A PC before 1.2 ignores the field.
+- (1.3) `"phone":"<phone id>"` sets the phone's id on that device when it has none (pairings made before 1.3); a
+  different value on a device that already has one is ignored (the answer stays `{"ok":true}`). Not the pattern:
+  400 `{"error":"bad request"}`. When the id sent is on this app's forgotten list (a lost phone paired before 1.3),
+  the app removes that device instead (token and subscription gone) and answers 401 `{"error":"token"}`, which the
+  phone treats as any 401 (Pair again, never paired again by itself).
 
 ### `GET /v1/devices`
 ```json
 {"devices":[{"id":"d_3f9a1c","name":"iPhone","paired_at":"2026-11-01T00:10:00+00:00",
-             "last_seen":"2026-11-01T00:12:31+00:00","push":true,"me":true}]}
+             "last_seen":"2026-11-01T00:12:31+00:00","push":true,"me":true,"phone":true}]}
 ```
+- (1.3) `phone` (optional): whether that device has a phone id. Never the id itself.
 
 ### `DELETE /v1/devices/<id>` and `DELETE /v1/devices/me`
 Removes that device: token and push subscription gone at once. Any paired device may remove any other (a lost iPad
 is removed from the iPhone too). Answer `{"ok":true}`; unknown id 404. The PC's own Settings lists the same devices
 with a Remove button each.
+- (1.3) A device with a phone id removed by `DELETE /v1/devices/<id>` or the PC's own Settings Remove button is
+  removed on every app of the owner's PCs too (see Spreading a removal). `DELETE /v1/devices/me` (the phone hiding
+  this one app) does not spread and does not add to the forgotten list.
 
 ### `POST /v1/devices/me/test`
 Sends one test push to the calling device now (`kind: "test"`). `{"ok":true}`, or 409 `{"error":"no push"}` when
@@ -194,6 +225,8 @@ Answers the PC's open question from the phone, exactly as pressing that button o
 Reserved for carrying one alert key from one PC to another through the phone, so a phone paired with several PCs
 gets alerts from all of them. Not built or called yet: a PC answers both with 404 `{"error":"not found"}` and sends
 `identity.share: false`. Their shape is agreed separately before anything serves them.
+- (1.3) 1.3 shares the alert key PC to PC instead, without the phone (see One alert key per Tailscale account).
+  These two stay reserved and unserved, and `identity.share` stays false.
 
 #### Optional top-level `quefix` (TabGod only)
 
@@ -232,6 +265,105 @@ phone numbers, date of birth, postal address and passwords, matched against the 
 address (v4 and v6). A step label that is a field's name ("Date of birth") is fine; the value typed into it never
 is. A page title that contains any such value is replaced by "page n" (n = its position in the form). The phone
 masks email and IP patterns again as a second guard, but the PC's rule is what keeps people's details private.
+
+## The owner's apps (1.3)
+
+The owner pairs the phone with ONE app on ONE PC (a QR scan or a typed code). From then on the phone adds, with no
+more scans, every Let Me Know app (SMU, TabGod, AnyPhone) on every PC signed in to the owner's Tailscale account,
+including PCs and apps that start later. A device that is not the owner's own (another Tailscale account, or no
+Tailscale login header) still pairs one app per code, as before. Removing a phone in any app's Settings (or from
+another phone) removes it from every app on every own PC; hiding one app on the phone hides only that one.
+
+Through `tailscale serve`, a request carries `Tailscale-User-Login: <login>`, both from the same PC and from another
+of the owner's PCs, and `Host` is the serving PC's MagicDNS name with the port (`df6.tail9a10e5.ts.net:8499`).
+`X-Forwarded-For` is the caller's tailnet IP.
+
+### The own-device check (one rule, every app)
+A request is from the owner's own device only when ALL of these hold; any failure, error or missing data means "not
+own". Nothing the caller says about itself counts.
+1. It came through Tailscale Serve: the TCP peer on 127.0.0.1 is the `tailscaled.exe` process (its image under
+   `%ProgramFiles%\Tailscale\`), checked from the Windows TCP table.
+2. The `Host` header, lower case with any `:port` removed, equals this PC's MagicDNS name (`Self.DNSName` from
+   `tailscale status --json`, trailing dot removed, lower case).
+3. Exactly one `Tailscale-User-Login` header, equal (case-insensitive, trimmed) to this PC's own login:
+   `tailscale status --json` -> `User[str(Self.UserID)].LoginName`.
+- The login and DNS name are cached for at most 10 minutes; when Tailscale can't be read, nothing is own.
+- AnyPhone's `TrustOwnTailnet` switch: when it is off, nothing is own for these routes either.
+- "Own" always means "this PC's own Tailscale login": nothing depends on the publisher's account, tailnet name,
+  login, PC names or ports beyond those in this document, so it works the same on anyone's Tailscale (a friend's
+  account `friend@example.com` on `tail0000ff.ts.net`: their devices are own on their PCs, a device of another
+  account is refused with 403 `own`).
+
+### Phone id
+The phone makes one random id once: 16 lower-case hex characters, `^[0-9a-f]{16}$`, kept in `lmk.v1` as `phoneId`.
+It is sent as `"phone"` on every `POST /v1/pair` (code or own) and on `PUT /v1/devices/me`; the app keeps it on the
+device record as `phone`. It tells the owner's apps which devices are one phone, never who it belongs to.
+
+### `GET /v1/network` (token)
+Needs the device's Bearer token (401 `{"error":"token"}` as usual) AND the own-device check (403 `{"error":"own"}`
+when the token is fine but the request is not own). Answer 200:
+```json
+{"apps":[{"app":"smu","url":"https://df6.tail9a10e5.ts.net","host":"df6"},
+         {"app":"tabgod","url":"https://df7.tail9a10e5.ts.net:8443","host":"df7"}]}
+```
+- Hosts: from `tailscale status --json`, `Self` plus every `Peer` whose `UserID` equals `Self.UserID`, whose `Online`
+  is true (Self counts as online) and whose `OS` is `windows` (any case). At most 16. Name: `DNSName` without the
+  trailing dot, lower case; `host` is its first label.
+- Each host is probed in parallel, 3 s each, with normal TLS checks: `https://<dns>/v1/hello` (smu),
+  `https://<dns>:8443/v1/hello` (tabgod), `https://<dns>:8444/v1/hello` (anyphone). A probe counts when it answers
+  200 JSON whose `app` is that port's app and whose `network` is a whole number of at least 1. Probes send no token,
+  no `Origin` and nothing about the phone.
+- `url` is exactly `https://<dns>` (smu), `https://<dns>:8443` (tabgod) or `https://<dns>:8444` (anyphone): lower
+  case, no trailing slash, the same text as that app's QR `url`. This app itself is listed too.
+- Order: by host, then smu, tabgod, anyphone. The list is cached 60 s, with at most one probe round at a time
+  (callers during a round wait for it). One log line per round (the count only), never hosts, logins or tokens.
+
+### `POST /v1/network/forget` (PC to PC, no token)
+Request `{"phone":"<phone id>"}`.
+- Any request with an `Origin` header: 403 `{"error":"origin"}` (no page may call it, the phone included). Not own:
+  403 `{"error":"own"}`. Bad body: 400 `{"error":"bad request"}`. Body at most 16 KB.
+- Removes every device of this app with that `phone` (token and push subscription gone at once), puts the id on
+  the forgotten list (at most 50 ids, oldest dropped, kept with the devices) and answers `{"ok":true,"removed":<n>}`.
+  Asking again is harmless.
+
+### Spreading a removal (the lost-phone rule)
+When a device that has a `phone` is removed by this PC's own Settings Remove button, or by `DELETE /v1/devices/<id>`
+(another paired device removes it; NOT `/v1/devices/me`), the app also puts that id on its own forgotten list and
+sends `POST /v1/network/forget {"phone"}` to every app in its network list (built fresh, its own url left out), in
+the background, never delaying the answer.
+- It keeps a pending record `{phone, since, done:[url,...]}` with its devices; every 10 minutes it rebuilds the
+  network list and sends to every listed url not done yet (a 200 marks it done); the record goes after 7 days. A
+  restart picks it up again.
+- Settings, next to Remove for a device with a phone id, says in one plain line: "Removes this phone from your apps
+  on every PC. To cut off a lost phone completely, also remove it from your Tailscale account."
+
+### One alert key per Tailscale account (non-managed PCs only)
+A phone's one push subscription is bound to one key. The publisher's PCs all hold the shared owner key ("managed"),
+so their phone gets alerts from all of them. Anyone else's PCs each make their own key, so a phone paired with all of
+them would get alerts from one only. With 1.3 the non-managed PCs on one Tailscale account agree on one key between
+themselves. Managed PCs never give out or take a key, and nothing here changes their files.
+- `GET /v1/network/key` (PC to PC, no token; `Origin` present: 403 `{"error":"origin"}`; not own: 403
+  `{"error":"own"}`). 200 `{"key_id":"<16 hex>","made_at":"<ISO 8601>","managed":false}`, or
+  `{"key_id":"<16 hex>","managed":true}` on a managed PC, or 404 `{"error":"no key"}` when the PC has no usable key.
+- `POST /v1/network/key/pem` (the same guards, body `{}`): 200 `{"key_id","made_at","pem":"<PKCS#8 PEM>"}` on a
+  non-managed PC with a usable key; 404 `{"error":"no key"}` otherwise (always 404 on a managed PC). The PEM is never
+  logged, printed or kept anywhere but the key file. `Cache-Control: no-store` as everywhere.
+- `made_at`: the key's `identity.json` `made_at`; when that is missing or unreadable, the PEM file's creation time
+  (UTC, ISO 8601 with offset). `key_id`: as in `identity` (see `POST /v1/pair`).
+- The winner among non-managed keys: the earliest `made_at`; on a tie, the smallest `key_id`.
+- Key sync (every app runs it, and running it twice changes nothing): at start (after 30 s) and every 10 minutes,
+  only on a non-managed PC. Build the network list; for every OTHER host in it ask one of its apps (the first that
+  answers) `GET /v1/network/key`, skipping managed answers. When the winner over this PC's key and the answers is
+  another host's key: fetch it with `POST /v1/network/key/pem`, check that the PEM's public key gives the announced
+  `key_id`, read this PC's key file again (when it already holds that key, stop), then write the PEM to
+  `%LOCALAPPDATA%\LetMeKnow\vapid_private.pem` by temp file and atomic replace, and `identity.json` with
+  `source:"network"`, `from:<that host>`, the winner's `made_at` and `key_id`, and `changed_at` now. Every app on the
+  PC then sees the new key through its usual 30 s re-check (see Push).
+- A PC whose key file is missing adopts the winner straight away instead of making one. A key file that exists but
+  can't be read (busy, online-only) is never overwritten: the sync skips this round and tries again later.
+- One log line per adoption ("alert key now shared with <host>"), never the PEM.
+- The phone follows the key (see Phone side). This, not `/v1/identity/*`, is how 1.3 brings the owner's PCs onto
+  one key.
 
 ## Push
 
@@ -288,7 +420,10 @@ masks email and IP patterns again as a second guard, but the PC's rule is what k
 
 ## Limits
 
-- `POST /v1/pair`: 5 a minute per PC in all; a code is dead after 5 wrong tries.
+- `POST /v1/pair`: 5 a minute per PC in all (own pairings and refused own tries count); a code is dead after 5
+  wrong tries.
+- (1.3) `GET /v1/network`: at most 16 hosts, cached 60 s. The forgotten list: at most 50 phone ids. A pending
+  removal is retried every 10 minutes for 7 days.
 - Everything else: 120 a minute per token; `/v1/status` may be answered from a 2 s cache.
 - At most 10 paired devices per app per PC; pairing an 11th answers 409 `{"error":"full"}`.
 - A device unseen for 30 days whose push subscription is dead (404/410) is removed.
@@ -306,3 +441,26 @@ subscription is missing or was made with another key, asks each PC `GET /v1/devi
 whose last known endpoint differs or whose list shows `push: false` for this phone (a PC that didn't answer is tried
 again at most once a minute). A PC with a different key is sent `{"push": null}`, as are all
 PCs when notifications are blocked. `DELETE /v1/devices/me` on Remove.
+
+(1.3) The phone also keeps `phoneId`, a hidden list of `app|url` and, per entry, how it was paired. The owner's apps:
+- Each pairing sends `phone`. An entry paired before 1.3, or with an app that dropped the id (before 1.3 itself),
+  gets it once through `PUT /v1/devices/me {"phone"}` as soon as that app answers `GET /v1/network` with a list or
+  403 `own` (it speaks 1.3).
+- A network sync runs right after any successful pairing, when the page opens or becomes visible, and every 10
+  minutes while open. It asks `GET /v1/network` of every paired entry in parallel (a 404 leaves that entry out for
+  24 hours; a 403 `own`, a 401 or no answer skips it this time only) and merges the lists by `app` and lower-case
+  `url`. It keeps only known apps at an `https` address on the same tailnet as the entry that listed them, on that
+  app's own port.
+- Each listed app that is not stored (`app` and lower-case `url` against the stored entries) and not hidden is
+  paired with `POST /v1/pair {"own":true,"device_name":<the phone's name>,"phone":<phoneId>}` and kept exactly as a
+  code pairing. A 403 `own` (or 409 `full`) leaves that address alone for 1 hour. At most 20 pairings per sync, one at
+  a time. After adds: one short notice ("Added 3 apps from your PCs: TabGod on DF7, SMU on DF6 and AnyPhone on DF6.")
+  and the same alert sync as after a code pairing.
+- An entry that gets a 401 is never paired again by itself (this is how a removed phone stays removed); it shows
+  "Pair again" as before.
+- Remove on the phone sends `DELETE /v1/devices/me` and puts `app|url` on the hidden list. Pairing that app by code
+  again takes it off. Settings shows "Hidden apps (N)" with "Show again", which empties the list and syncs at once.
+- The alert key: when the key most entries report differs from the one the subscription was made with (kept as
+  `subKey`, for browsers that don't say), the phone unsubscribes, subscribes again with the new key and sends it to
+  every entry with that key. Where the browser refuses that outside a tap (iPhone), it shows one line "Alerts need
+  turning on again" with a "Turn on" button that does it inside the tap.
