@@ -130,6 +130,9 @@ svg { display: block; }
 .list { display: grid; gap: var(--gap); }
 .card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); }
 .alert-slot { margin-bottom: var(--gap); }
+/* Apps the owner's PCs just added (1.3): a short notice above the list */
+.net-note { margin: 0 0 var(--gap); padding: 12px 14px; border-radius: 14px; background: var(--green-soft); color: var(--green); font-weight: 500; line-height: 1.4; }
+#hidden-apps { display: grid; gap: var(--gap); }
 
 /* A PC's card: its name and state, then each app on it */
 .pc { overflow: hidden; scroll-margin-top: calc(env(safe-area-inset-top) + 8px); transition: box-shadow .3s; }
@@ -266,6 +269,9 @@ svg { display: block; }
 .alert-step { padding: var(--pad); display: grid; gap: 12px; box-shadow: inset 0 0 0 1px var(--accent-soft), var(--shadow); }
 .alert-head { display: flex; align-items: center; gap: 12px; }
 .alert-head h2 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
+/* "Alerts need turning on again": one line, its button at the end */
+.alert-step.again h2 { flex: 1; font-size: 16px; }
+.alert-head .btn { flex: none; }
 .alert-icon { flex: none; width: 36px; height: 36px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; }
 .alert-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .alert-text, .alert-note, .alert-error { margin: 0; font-size: 15px; line-height: 1.45; }

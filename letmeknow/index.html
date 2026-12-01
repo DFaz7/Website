@@ -45,6 +45,7 @@
   </header>
   <div class="pull" id="pull" aria-hidden="true"><span class="spinner"></span></div>
   <div id="alert-step" class="alert-slot" hidden></div>
+  <p id="net-note" class="net-note" role="status" hidden></p>
   <div id="list" class="list"></div>
 </main>
 
@@ -127,6 +128,12 @@
     <h3 class="group">Paired PCs</h3>
     <div class="card" id="pc-list"></div>
     <button type="button" class="btn ghost wide" data-add>Add a PC</button>
+    <div id="hidden-apps" hidden>
+      <div class="card">
+        <div class="row"><span id="hidden-count">Hidden apps</span><button type="button" class="btn small ghost" id="unhide-btn">Show again</button></div>
+      </div>
+      <p class="foot">Apps you removed here. Your PCs don't add them back by themselves until you tap Show again.</p>
+    </div>
 
     <p class="about" id="about"></p>
   </div>

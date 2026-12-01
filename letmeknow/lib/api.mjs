@@ -4,7 +4,7 @@
 export class ApiError extends Error {
   constructor(kind, status = 0, data = null) {
     super(kind);
-    this.kind = kind; // "offline" | "token" | "code" | "slow" | "full" | "key" | "http"
+    this.kind = kind; // "offline" | "token" | "code" | "own" | "slow" | "full" | "key" | "http"
     this.status = status;
     this.data = data;
   }
@@ -42,6 +42,8 @@ async function call(base, path, { method = "GET", token = "", body, ms = 7000 } 
   const err = data && data.error;
   if (res.status === 401) throw new ApiError("token", 401, data);
   if (res.status === 403 && err === "code") throw new ApiError("code", 403, data);
+  // (1.3) An own pairing or /v1/network from a device that isn't the owner's (or a phone removed on the owner's PCs)
+  if (res.status === 403 && err === "own") throw new ApiError("own", 403, data);
   if (res.status === 429) throw new ApiError("slow", 429, data);
   if (res.status === 409 && err === "full") throw new ApiError("full", 409, data);
   // PUT /v1/devices/me with a subscription made with another alert key than the PC's (PROTOCOL.md 1.2)
@@ -53,8 +55,14 @@ async function call(base, path, { method = "GET", token = "", body, ms = 7000 } 
 // apart why another call got no answer.
 export const hello = (base) => call(base, "/v1/hello", { ms: 5000 });
 
-export const pair = (base, code, deviceName) =>
-  call(base, "/v1/pair", { method: "POST", body: { code, device_name: deviceName }, ms: 10000 });
+// (1.3) `phone`: this device's id (lib/network.mjs), sent with every pairing.
+export const pair = (base, code, deviceName, phone = "") =>
+  call(base, "/v1/pair", { method: "POST", body: { code, device_name: deviceName, ...(phone ? { phone } : {}) }, ms: 10000 });
+// (1.3) No code: the app pairs a device of the owner's own Tailscale account by itself (403 "own" for any other).
+export const pairOwn = (base, deviceName, phone) =>
+  call(base, "/v1/pair", { method: "POST", body: { own: true, device_name: deviceName, phone }, ms: 10000 });
+// (1.3) Every Let Me Know app on the owner's PCs. The PC asks its PCs first (a few seconds), so this one gets longer.
+export const network = (pc) => call(pc.url, "/v1/network", { token: pc.token, ms: 12000 });
 export const status = (pc) => call(pc.url, "/v1/status", { token: pc.token });
 export const setMe = (pc, body) => call(pc.url, "/v1/devices/me", { method: "PUT", token: pc.token, body });
 export const devices = (pc) => call(pc.url, "/v1/devices", { token: pc.token });

@@ -169,7 +169,8 @@ test("store: one entry per PC and app", () => {
   assert.equal(s.pcs.find((p) => p.key === "smu:a1").token, "4");
   s = store.removePc(s, "smu:a1");
   assert.deepEqual(s.pcs.map((p) => p.key), ["tabgod:a1"]);
-  assert.deepEqual(store.load(), { v: 1, deviceName: "", theme: "dark", pcs: [] }); // no localStorage here: empty, no throw
+  // no localStorage here: empty, no throw
+  assert.deepEqual(store.load(), { v: 1, deviceName: "", theme: "dark", pcs: [], phoneId: "", hidden: [], ownSkip: {}, subKey: "" });
 });
 
 test("app and service worker carry the same version, and the worker caches every lib file", () => {
@@ -413,11 +414,11 @@ test("per-person and gap seconds are kept for the detail view", () => {
   assert.equal(t.gapSeconds, 20);
 });
 
-test("version 2.4.1 in both app and service worker; the detail view is in the page", () => {
+test("version 2.5.0 in both app and service worker; the detail view is in the page", () => {
   const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-  assert.match(app, /VERSION = "2.4.1"/);
-  assert.match(sw, /VERSION = "2.4.1"/);
+  assert.match(app, /VERSION = "2.5.0"/);
+  assert.match(sw, /VERSION = "2.5.0"/);
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   assert.ok(html.includes('id="detail"') && html.includes('id="detail-back"'));
 });

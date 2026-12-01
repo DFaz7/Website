@@ -7,6 +7,7 @@ import { ORIGIN, SITE, sleep } from "./driver.mjs";
 export const ALL = [8791, 8792, 8793, 8794, 8795, 8796, 8797, 8798, 8799, 8800, 8801]; // 11 apps on 8 PCs
 export const KINDS = [8802]; // one SMU PC with every kind of wait
 const DEVICE = "iPhone";
+const OLD_KEY = Buffer.from([4, ...new Array(64).fill(7)]).toString("base64url"); // an alert key no mock PC uses
 // Where this script reaches the mock; LMK_HOSTIP when the browser and the mock use another loopback address (see driver.mjs).
 const HOST = process.env.LMK_HOSTIP || "localhost";
 
@@ -216,6 +217,9 @@ state("alerts-off-failed", { ports: ALL, subFail: true, pushOn: false, perm: "pr
 state("alerts-blocked", { ports: ALL, pushOn: false, perm: "denied" });
 state("alerts-install-safari", { ports: ALL, standalone: false, pushOn: false, perm: "prompt" });
 state("alerts-old-ios", { ports: ALL, noPush: true, pushOn: false, perm: "prompt", ready: `!!document.querySelector("#alert-step .alert-step")` });
+// 1.3: alerts were on with a key the PCs no longer use, and this browser won't subscribe again outside a tap
+state("alerts-turn-on-again", { ports: [8791], subFail: true, pushOn: false, perm: "granted", store: { subKey: OLD_KEY },
+  ready: `!!document.querySelector("#alert-step .again")` });
 state("alerts-none-in-browser", { size: "1440", ports: ALL, noPush: true, pushOn: false, perm: "prompt", ready: `!!document.querySelector("#alert-step .alert-step")` });
 
 // ----- details
@@ -281,6 +285,9 @@ state("settings-other-alert-key", { ports: [8791, 8793, 8801], steps: async (w) 
 } });
 // 1.1 PCs: their status has no alert key, identity or watch field (they still give a key when pairing)
 state("settings-legacy-pcs", { ports: [8791, 8793], pre: () => mock(8791, "/dev/legacy?on=1"), steps: (w) => w.settings() });
+// 1.3: two apps removed on this device, kept off it until Show again
+state("settings-hidden-apps", { ports: [8791], store: { hidden: ["tabgod|http://localhost:8792", "smu|http://localhost:8793"] },
+  steps: (w) => w.settings() });
 
 export const STATES = S;
 
@@ -291,7 +298,7 @@ export async function setup(d, st, size = st.size) {
   const paired = {};
   for (const port of st.ports) paired[port] = await pairNode(port);
   await d.device(size);
-  const v1 = { v: 1, deviceName: DEVICE, theme: st.theme || "dark", pcs: [...st.ports.map((p) => paired[p]), ...st.extra] };
+  const v1 = { v: 1, deviceName: DEVICE, theme: st.theme || "dark", pcs: [...st.ports.map((p) => paired[p]), ...st.extra], ...st.store };
   await d.hooks({ standalone: st.standalone, pushOn: st.pushOn, noCamera: st.noCamera, noPush: st.noPush, subFail: st.subFail,
     seed: JSON.stringify(v1), seedId: String(Math.random()) });
   await d.permission(st.perm);

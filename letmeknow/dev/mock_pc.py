@@ -13,7 +13,12 @@ its start: no paired devices, a new code, answering), /dev/legacy?on=1 (answer a
 /dev/dropPair?on=1 (this PC's pairing gets no answer while /v1/hello does), /dev/quefix?scene=...,
 /dev/hide?task=t1&on=1 (a task disappears from /v1/status), /dev/answer?mode=busy|refused|server (answers
 fail that way; mode= for normal), /dev/swbump?on=1 (the site's sw.js changes, so an open
-app is offered an update)
+app is offered an update), /dev/own?on=1 (every request counts as one from the owner's own device: see below)
+
+Protocol 1.3 (PROTOCOL.md, The owner's apps): every fake PC answers hello with "network":1, takes own pairings, and
+serves /v1/network (every fake PC that isn't off, as the owner's PCs), /v1/network/forget and the two key endpoints.
+The real apps decide "own" from Tailscale; here nothing is own unless --own is given or /dev/own?on=1 is set, so
+the phone adds apps by itself only when asked to (the controls walk runs without it).
 """
 from __future__ import annotations
 
@@ -26,6 +31,7 @@ import hmac
 import http.server
 import json
 import os
+import re
 import secrets
 import socket
 import threading
@@ -53,32 +59,46 @@ def b64url(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
 
+KEY_PEMS: dict[str, str] = {}  # public key -> its throwaway private key (PKCS#8 PEM), for /v1/network/key/pem
+KEY_MADE: dict[str, str] = {}  # public key -> when it was made (ISO 8601), for /v1/network/key
+
+
 def vapid_public_key() -> str:
-    """A real P-256 public point when `cryptography` is there (so subscribe() accepts it), else 65 random bytes."""
+    """A real P-256 public point when `cryptography` is there (so subscribe() accepts it), else 65 random bytes (and
+    then no PEM: the key endpoints answer 404 "no key")."""
     try:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric import ec
-        pub = ec.generate_private_key(ec.SECP256R1()).public_key()
-        return b64url(pub.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+        priv = ec.generate_private_key(ec.SECP256R1())
+        pub = b64url(priv.public_key().public_bytes(serialization.Encoding.X962,
+                                                    serialization.PublicFormat.UncompressedPoint))
+        KEY_PEMS[pub] = priv.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()).decode()
     except ImportError:
-        return b64url(b"\x04" + secrets.token_bytes(64))
+        pub = b64url(b"\x04" + secrets.token_bytes(64))
+    KEY_MADE[pub] = now_iso()
+    return pub
+
+
+def now_iso(t: float | None = None) -> str:
+    return dt.datetime.fromtimestamp(t or time.time()).astimezone().isoformat(timespec="seconds")
 
 
 VAPID = vapid_public_key()
 ALL: list["FakePC"] = []  # every fake PC, for /dev/reset
 CALLS: list[dict] = []  # calls the PCs got (GET /dev/log)
 SW_BUMP = False  # /dev/swbump: sw.js is served with one more line, which makes browsers install it as a new version
-LEGACY = False  # --legacy: answer as a 1.1 PC (no alert key, identity or watch in /v1/status, no 409 "key")
+LEGACY = False  # --legacy: answer as a 1.1 PC (no alert key, identity or watch in /v1/status, no 409 "key", no 1.3)
+OWN = False  # every request counts as the owner's own device (/dev/own, --own); the start value is OWN_START
+OWN_START = False
+PHONE_ID = re.compile(r"^[0-9a-f]{16}\Z")
+FORGOTTEN_MAX = 50
 
 
 def key_id(public_key: str) -> str:
     """PROTOCOL.md 1.2: the first 16 hex characters of sha256 over the 65 raw public-key bytes."""
     raw = base64.urlsafe_b64decode(public_key + "=" * (-len(public_key) % 4))
     return hashlib.sha256(raw).hexdigest()[:16]
-
-
-def now_iso(t: float | None = None) -> str:
-    return dt.datetime.fromtimestamp(t or time.time()).astimezone().isoformat(timespec="seconds")
 
 
 def new_code() -> str:
@@ -148,7 +168,8 @@ class FakePC:
         self.id = hashlib.sha256(name.encode()).hexdigest()[:16]  # one id per PC, shared by SMU and TabGod
         self.tasks = tasks
         self.start = time.time()
-        self.devices: dict[str, dict] = {}  # device id -> {name, hash, push, paired_at, last_seen}
+        self.devices: dict[str, dict] = {}  # device id -> {name, hash, push, paired_at, last_seen, phone, via}
+        self.forgotten: list[str] = []  # 1.3: phone ids removed on the owner's PCs (newest last, at most 50)
         self.code, self.code_until, self.code_tries = new_code(), time.time() + 600, 0
         self.pair_times: list[float] = []
         self.last_push: dict[str, float] = {}
@@ -170,9 +191,23 @@ class FakePC:
         self.hidden = set()
         self.start = time.time()
         self.devices = {}
+        self.forgotten = []
         self.code, self.code_until, self.code_tries = new_code(), time.time() + 600, 0
         self.pair_times, self.last_push, self.was_needed = [], {}, {}
         self.question, self.answered, self.answered_at = {}, {}, {}
+
+    def host(self) -> str:
+        """The first label of this PC's name as MagicDNS would give it: "Office PC" -> "office-pc"."""
+        return re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")
+
+    def forget(self, phone: str) -> int:
+        """POST /v1/network/forget: every device with that phone id goes, and the id is kept (50 at most)."""
+        gone = [i for i, d in self.devices.items() if d.get("phone") == phone]
+        for i in gone:
+            log(f"[{self.name} {self.app}] removed {self.devices.pop(i)['name']} (forgotten)")
+        self.forgotten = [p for p in self.forgotten if p != phone] + [phone]
+        del self.forgotten[:-FORGOTTEN_MAX]
+        return len(gone)
 
     def qr_text(self) -> str:
         return json.dumps({"lmk": 1, "app": self.app, "url": self.url(), "pc": self.id, "name": self.name,
@@ -309,6 +344,22 @@ def set_legacy(on: bool) -> None:
     LEGACY = on
 
 
+def set_own(on: bool) -> None:
+    global OWN
+    OWN = on
+
+
+APP_ORDER = {"smu": 0, "tabgod": 1, "anyphone": 2}
+
+
+def network_list() -> list[dict]:
+    """GET /v1/network (PROTOCOL.md 1.3): every fake PC that answers (a PC that is off is left out), by host, then
+    SMU, TabGod, AnyPhone. The address is the one its QR code gives."""
+    apps = [{"app": x.app, "url": x.url(), "host": x.host()} for x in ALL if not x.mute]
+    apps.sort(key=lambda a: (a["host"], APP_ORDER.get(a["app"], 9), a["url"]))
+    return apps
+
+
 class Server(http.server.ThreadingHTTPServer):
     """A longer queue of waiting connections: a page that loads a dozen files at once got "connection refused" from the
     default queue of 5 on Windows."""
@@ -425,7 +476,11 @@ def make_handler(pc: FakePC, origins: set[str]):
                         x.reset()
                     set_legacy(False)
                     set_sw_bump(False)
+                    set_own(OWN_START)
                     return self.send(200, {"ok": True})
+                if method == "GET" and path == "/dev/own" and not self.headers.get("Origin"):
+                    set_own(self.path.endswith("on=1"))
+                    return self.send(200, {"own": OWN})
                 if method == "GET" and path == "/dev/hide" and not self.headers.get("Origin"):
                     tid = self.path.partition("task=")[2].split("&")[0]
                     (pc.hidden.add if self.path.endswith("on=1") else pc.hidden.discard)(tid)
@@ -448,7 +503,11 @@ def make_handler(pc: FakePC, origins: set[str]):
                     pc.drop_pair = self.path.endswith("on=1")
                     return self.send(200, {"dropPair": pc.drop_pair})
                 if method == "GET" and path == "/v1/hello":
-                    return self.send(200, {"app": pc.app, "protocol": 1, "version": "mock"})
+                    return self.send(200, {"app": pc.app, "protocol": 1, "version": "mock",
+                                           **({} if LEGACY else {"network": 1})})
+                # 1.3, PC to PC: no token, never from a page (any Origin), only from the owner's own devices
+                if path in ("/v1/network/forget", "/v1/network/key", "/v1/network/key/pem") and not LEGACY:
+                    return self.pc_to_pc(method, path, body)
                 if method == "GET" and path == "/dev/code" and not self.headers.get("Origin"):
                     return self.send(200, {"code": pc.code, "qr": pc.qr_text(), "vapid": pc.vapid})
                 # Test hooks for the screenshots (no Origin, so the app itself can't call them): which QueFix look
@@ -476,9 +535,24 @@ def make_handler(pc: FakePC, origins: set[str]):
                 if method == "GET" and path == "/v1/devices":
                     return self.send(200, {"devices": [
                         {"id": i, "name": d["name"], "paired_at": d["paired_at"], "last_seen": d["last_seen"],
-                         "push": bool(d["push"]), "me": i == did} for i, d in pc.devices.items()]})
+                         "push": bool(d["push"]), "me": i == did, **({} if LEGACY else {"phone": bool(d.get("phone"))})}
+                        for i, d in pc.devices.items()]})
+                if method == "GET" and path == "/v1/network" and not LEGACY:
+                    if not OWN:
+                        return self.send(403, {"error": "own"})
+                    apps = network_list()
+                    log(f"[{pc.name} {pc.app}] network: {len(apps)} apps")
+                    return self.send(200, {"apps": apps})
                 if method == "PUT" and path == "/v1/devices/me":
                     d = pc.devices[did]
+                    if "phone" in body and not LEGACY:
+                        phone = body["phone"]
+                        if not isinstance(phone, str) or not PHONE_ID.match(phone):
+                            return self.send(400, {"error": "bad request"})
+                        if phone in pc.forgotten:  # a lost phone paired before 1.3: it goes now
+                            log(f"[{pc.name} {pc.app}] removed {pc.devices.pop(did)['name']} (forgotten)")
+                            return self.send(401, {"error": "token"})
+                        d.setdefault("phone", phone)  # a device that has one keeps it
                     if "name" in body and isinstance(body["name"], str) and body["name"].strip():
                         d["name"] = body["name"].strip()[:40]
                     sent_key = body.get("vapid_public_key")
@@ -510,6 +584,28 @@ def make_handler(pc: FakePC, origins: set[str]):
                     return self.send(200, {"ok": True})
                 return self.send(404, {"error": "not found"})
 
+        def pc_to_pc(self, method: str, path: str, body: dict) -> None:
+            """1.3: POST /v1/network/forget, GET /v1/network/key and POST /v1/network/key/pem."""
+            if self.headers.get("Origin"):
+                return self.send(403, {"error": "origin"})
+            if not OWN:
+                return self.send(403, {"error": "own"})
+            if method == "POST" and path == "/v1/network/forget":
+                phone = body.get("phone")
+                if not isinstance(phone, str) or not PHONE_ID.match(phone):
+                    return self.send(400, {"error": "bad request"})
+                return self.send(200, {"ok": True, "removed": pc.forget(phone)})
+            pem = KEY_PEMS.get(pc.vapid, "")
+            if method == "GET" and path == "/v1/network/key":
+                if not pc.vapid:
+                    return self.send(404, {"error": "no key"})
+                return self.send(200, {"key_id": key_id(pc.vapid), "made_at": KEY_MADE.get(pc.vapid, ""), "managed": False})
+            if method == "POST" and path == "/v1/network/key/pem":
+                if not pc.vapid or not pem:
+                    return self.send(404, {"error": "no key"})
+                return self.send(200, {"key_id": key_id(pc.vapid), "made_at": KEY_MADE.get(pc.vapid, ""), "pem": pem})
+            return self.send(404, {"error": "not found"})
+
         def pair(self, body: dict) -> None:
             t = time.time()
             pc.pair_times = [x for x in pc.pair_times if t - x < 60] + [t]
@@ -518,18 +614,36 @@ def make_handler(pc: FakePC, origins: set[str]):
             code, name = norm_code(body.get("code", "")), str(body.get("device_name") or "").strip()[:40]
             if not name:
                 return self.send(400, {"error": "bad request"})
-            if t > pc.code_until or code != pc.code:
+            # 1.3: this device's id, and an own pairing (no code) for the owner's own devices
+            phone = None if LEGACY else body.get("phone")
+            own = not LEGACY and body.get("own") is True
+            if (own or phone is not None) and not (isinstance(phone, str) and PHONE_ID.match(phone)):
+                return self.send(400, {"error": "bad request"})
+            if own:
+                if not OWN or phone in pc.forgotten:
+                    return self.send(403, {"error": "own"})
+            elif t > pc.code_until or code != pc.code:
                 pc.code_tries += 1
                 if pc.code_tries >= 5 or t > pc.code_until:
                     pc.fresh_code()
                 return self.send(403, {"error": "code"})
-            if len(pc.devices) >= 10:
+            same = [i for i, d in pc.devices.items() if phone and d.get("phone") == phone]
+            if len(pc.devices) - len(same) >= 10:
                 return self.send(409, {"error": "full"})
+            for i in same:  # a re-add replaces the device with the same phone: its token is dead now
+                pc.devices.pop(i)
+            if phone and not own and phone in pc.forgotten:  # a scan always brings a forgotten phone back
+                pc.forgotten.remove(phone)
             tok = b64url(secrets.token_bytes(32))
             did = "d_" + secrets.token_hex(3)
             pc.devices[did] = {"name": name, "hash": hashlib.sha256(tok.encode()).hexdigest(), "push": None,
-                               "paired_at": now_iso(), "last_seen": now_iso()}
-            log(f"[{pc.name} {pc.app}] paired {name}")
+                               "paired_at": now_iso(), "last_seen": now_iso(), "via": "own" if own else "code",
+                               **({"phone": phone} if phone else {})}
+            log(f"[{pc.name} {pc.app}] paired {name}{' (own)' if own else ''}")
+            if own:
+                return self.send(200, {"token": tok, "device_id": did, "app": pc.app,
+                                       "pc": {"id": pc.id, "name": pc.name}, "vapid_public_key": pc.vapid,
+                                       "identity": pc.identity()})
             pc.fresh_code()
             return self.send(200, {"token": tok, "device_id": did, "app": pc.app,
                                    "pc": {"id": pc.id, "name": pc.name}, "vapid_public_key": pc.vapid,
@@ -695,11 +809,13 @@ def add_v6(servers: list, a, port: int, handler) -> None:
 
 
 def main() -> None:
-    global QUIET, LEGACY
+    global QUIET, LEGACY, OWN, OWN_START
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", type=int, default=8765, help="the site's port (0: don't serve the site)")
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--legacy", action="store_true", help="answer as a protocol 1.1 PC (no alert-key fields)")
+    ap.add_argument("--own", action="store_true",
+                    help="count every request as one from the owner's own device (own pairing, /v1/network)")
     ap.add_argument("--normal-priority", action="store_true", help="don't lower this process's priority")
     ap.add_argument("--pc-offset", type=int, default=0, help="add this to every PC's port (a second copy beside the first)")
     ap.add_argument("--host", default="127.0.0.1", help="the loopback address to listen on (a copy beside the first uses 127.0.0.2)")
@@ -707,6 +823,7 @@ def main() -> None:
     a = ap.parse_args()
     QUIET = a.quiet
     LEGACY = a.legacy
+    OWN = OWN_START = a.own
     if not a.normal_priority:
         below_normal_priority()
     origins = {f"http://localhost:{a.port}", f"http://127.0.0.1:{a.port}"}

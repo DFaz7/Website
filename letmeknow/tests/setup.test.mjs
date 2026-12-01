@@ -151,7 +151,10 @@ test("the alerts wording of PROTOCOL 1.2 (Step 1): on, no PC, PC without a key, 
   assert.ok(html.includes("You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run."));
   assert.ok(js.includes("Pair SMU, TabGod or AnyPhone first: alerts turn on as you pair."));
   assert.ok(js.includes("`${n} can't send alerts yet. Update ${setup.nameList(apps)} on it.`"));
-  assert.ok(js.includes("`The alert key on ${keyChangedOn} changed. Tap Turn on alerts.`"));
+  // (1.3) a moved key: one line and a Turn on button, in the list and in Settings
+  assert.ok(js.includes('title.textContent = "Alerts need turning on again";'));
+  assert.ok(js.includes('button("Turn on", "btn small", () => turnOnAlerts(b))'));
+  assert.ok(js.includes("`The alert key on ${keyChangedOn || \"your PCs\"} changed. Tap Turn on.`"));
   assert.ok(!js.includes("Use one alert key"));
 });
 
