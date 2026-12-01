@@ -6,6 +6,7 @@ const OFFER = /^A new version is ready/;
 
 export function normalize(o) {
   const out = { ...o };
+  delete out.status; // how many status calls: see sameOutcome
   if (out.msgs) out.msgs = out.msgs.filter((m) => !OFFER.test(m)).map((m) => m.replace(/this (iPad|iPhone|Android phone|device)/gi, "this device")).sort();
   for (const k of ["appears", "gone"]) {
     if (out[k]) {
@@ -17,4 +18,7 @@ export function normalize(o) {
   return out;
 }
 
-export const sameOutcome = (a, b) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
+// The app also polls every 10 s, so a press may see an extra status call: a control that is expected to refresh (a pull)
+// must make at least one, and the others are not compared on it.
+export const sameOutcome = (want, got) => (!(want.status > 0) || got.status > 0)
+  && JSON.stringify(normalize(want)) === JSON.stringify(normalize(got));

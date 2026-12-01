@@ -132,7 +132,10 @@ async function settle(d) {
 }
 
 async function press(d, st, w, desc, info, action) {
+  const T = (s) => process.env.LMK_TRACE && console.log("   .", s, desc.slice(0, 30), action);
+  T("start");
   await d.evaluate(`window.__mark = 1; true`);
+  T("pre-settle");
   await settle(d); // calls the app still makes from opening (alerts, devices) are not this control's
   const before = await d.evaluate(SEEN);
   await clearCalls();
@@ -159,7 +162,9 @@ async function press(d, st, w, desc, info, action) {
   } else if (action === "browser back") {
     await d.evaluate(`history.back(); true`);
   } else if (action === "pull down") {
+    T("drag");
     await d.drag(200, 120, 420);
+    T("dragged");
   } else if (action === "open from a link") {
     // external links open in another window: the address and how it opens are what is checked
     return { href: info.href, target: info.target, rel: info.rel };
@@ -167,7 +172,7 @@ async function press(d, st, w, desc, info, action) {
   await settle(d);
   let alive = true;
   try {
-    alive = await Promise.race([d.evaluate(`new Promise((r) => requestAnimationFrame(() => r(true)))`), sleep(12000).then(() => false)]);
+    alive = await Promise.race([d.evaluate(`new Promise((r) => setTimeout(() => r(true), 0))`), sleep(5000).then(() => false)]);
   } catch {
     alive = false;
   }

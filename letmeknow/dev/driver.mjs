@@ -253,7 +253,8 @@ export async function launch() {
 
   // A finger dragging down the page from y0 to y1 (pull to refresh).
   async function drag(x, y0, y1) {
-    const touch = (type, y) => send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+    // The browser may not answer a touch while the page is busy with it: each one waits 3 s at most.
+    const touch = (type, y) => Promise.race([send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] }), sleep(3000)]);
     await touch("touchStart", y0);
     for (let i = 1; i <= 8; i++) await touch("touchMove", y0 + ((y1 - y0) * i) / 8);
     await touch("touchEnd", y1);
