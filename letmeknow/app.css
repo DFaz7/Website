@@ -79,6 +79,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: contain;
+  text-wrap: pretty; /* no single word alone on the last line of a sentence */
   overflow-x: clip; /* the screen slide never makes the page scroll sideways */
 }
 [hidden] { display: none !important; }
@@ -138,7 +139,7 @@ svg { display: block; }
 .pc-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .pc-needs .pc-icon { background: var(--red-soft); color: var(--red); }
 .pc-running .pc-icon { background: var(--green-soft); color: var(--green); }
-.pc-name { flex: 1; min-width: 0; margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-name { flex: 1; min-width: 0; margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -.015em; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 
 .app-sec { border-top: 1px solid var(--line); padding: 12px var(--pad); display: grid; gap: 10px; }
 .app-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 28px; }
@@ -323,7 +324,11 @@ svg { display: block; }
 .bar { display: grid; grid-template-columns: 88px 1fr 88px; align-items: center; min-height: 52px; margin-bottom: 8px; }
 .bar h2 { margin: 0; text-align: center; font-size: 17px; font-weight: 650; }
 .bar-mid { min-width: 0; display: grid; justify-items: center; }
+/* A long PC name wraps to up to three lines in the detail view's top bar, so it can be read in full */
 .bar-mid h2 { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#detail .bar-mid h2 {
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+}
 .bar-sub { margin: 1px 0 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 /* The detail view's top bar stays at the top while a long list (QueFix's 100 windows) scrolls under it, so the PC
    and the scan's age are always in sight. */
@@ -469,6 +474,9 @@ svg { display: block; }
   box-shadow: 0 8px 30px rgba(0, 0, 0, .35);
 }
 
+/* The update bar floats over the bottom: the page leaves room under its last button */
+body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-bottom) + 84px); }
+
 @media (min-width: 700px) {
   :root { --pad: 20px; --gap: 16px; }
   .top h1 { font-size: 34px; }
@@ -501,3 +509,6 @@ svg { display: block; }
   .pull, .bar-done, .bar-failed, .pc, .btn, .task { transition: none; }
   .pill.on::before { animation: none; }
 }
+
+/* Titles share their words evenly over their lines instead of leaving one on the last */
+h1, h2, h3, .wrong-title, .detail-task, .confirm-who { text-wrap: balance; }

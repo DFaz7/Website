@@ -72,3 +72,36 @@ test("wide screens: two columns from 760 px, packed by the shorter column; three
   assert.match(js, /const wide = matchMedia\("\(min-width: 760px\)"\)/);
   assert.match(js, /if \(ha <= hb\) \{/);
 });
+
+test("no plain text link in the page: every link is a button, so every tap target is 44 px", () => {
+  const html = read("../index.html");
+  for (const m of html.matchAll(/<a\b[^>]*>/g)) {
+    assert.ok(/class="[^"]*\bbtn\b|class="setup-help"/.test(m[0]), `a link that is not a button: ${m[0]}`);
+  }
+  assert.match(html, /<a class="btn small ghost" data-link="dns"/);
+});
+
+test("a long PC name wraps instead of being cut: up to three lines on the card and in the detail view's top bar", () => {
+  const css = read("../app.css");
+  const card = /\.pc-name \{[^}]*\}/.exec(css)[0];
+  assert.match(card, /-webkit-line-clamp: 3/);
+  assert.ok(!/white-space: nowrap/.test(card), "the card's PC name may wrap");
+  const bar = /#detail \.bar-mid h2 \{[^}]*\}/.exec(css)[0];
+  assert.match(bar, /-webkit-line-clamp: 3/);
+  assert.match(bar, /white-space: normal/);
+});
+
+test("the update bar floats over the bottom: the page leaves room for it", () => {
+  assert.match(read("../app.css"), /body:has\(\.update:not\(\[hidden\]\)\) \{ padding-bottom: /);
+});
+
+test("the devices list says a refused token is not a PC that can't be reached", () => {
+  const js = read("../app.js");
+  assert.match(js, /e\.kind === "token"[\s\S]{0,160}no longer knows this device/);
+});
+
+test("text wraps without one word alone on a line: pretty for text, balanced for titles", () => {
+  const css = read("../app.css");
+  assert.match(css, /text-wrap: pretty/);
+  assert.match(css, /h1, h2, h3[^{]*\{ text-wrap: balance; \}/);
+});

@@ -14,7 +14,7 @@ import {
   reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.4.0";
+export const VERSION = "2.4.1";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -1462,8 +1462,11 @@ async function toggleDevices(pc, row, btn) {
       box.append(line);
     }
     if (!box.children.length) box.append(el("p", "muted", "No devices."));
-  } catch {
-    box.replaceChildren(el("p", "muted", `Can't reach ${pcName(pc)} right now.`));
+  } catch (e) {
+    // A refused token is a PC that answers: "can't reach" would send the person to Tailscale for nothing.
+    box.replaceChildren(el("p", "muted", e && e.kind === "token"
+      ? `${pcName(pc)} no longer knows this device. Tap Remove, then pair it again.`
+      : `Can't reach ${pcName(pc)} right now.`));
   }
 }
 
