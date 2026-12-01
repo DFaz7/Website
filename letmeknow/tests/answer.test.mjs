@@ -163,3 +163,10 @@ test("worker and app: the same button words", () => {
   const labels = /const ANSWER_LABELS = (\{[^}]*\});/.exec(sw)[1];
   assert.deepEqual(plain(vm.runInNewContext(`(${labels})`)), LABELS);
 });
+
+test("a button label the PC sends is the one shown; without one the phone's own label", () => {
+  const q = normalizeQuestion({ id: Q, answers: ["do_it", "skip", "retry"], labels: { do_it: "I'll do this step", skip: 5, retry: "  " } });
+  assert.deepEqual(q.labels, { do_it: "I'll do this step" });
+  assert.deepEqual(answerView(q, null).buttons.map((b) => b.label), ["I'll do this step", LABELS.retry, LABELS.skip]);
+  assert.equal(normalizeQuestion({ id: Q, answers: ["skip"], labels: [] }).labels, undefined);
+});

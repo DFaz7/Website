@@ -49,6 +49,6 @@ export function answerView(q, r) {
   const mine = r && q && r.question === q.id;
   const result = r && (mine || !q) ? { state: r.state, text: r.text } : null;
   const buttons = q && !(mine && (r.state === "sending" || r.state === "ok"))
-    ? [...q.answers].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).map((a) => ({ answer: a, label: LABELS[a] })) : [];
+    ? [...q.answers].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).map((a) => ({ answer: a, label: (q.labels && q.labels[a]) || LABELS[a] })) : [];
   return { buttons, result };
 }

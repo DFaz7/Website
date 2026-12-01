@@ -11,7 +11,7 @@ import {
 } from "../lib/status.mjs";
 
 const SMU = {
-  device: { name: "ZBook", id: "a1b2c3d4e5f60718", active: true },
+  device: { name: "Zeta PC", id: "a1b2c3d4e5f60718", active: true },
   tasks: [
     { id: "t1", name: "Gym list", done: 12, failed: 1, left: 30, running: true, needs_you: false,
       needs_you_reason: null, learned: true, per_person_seconds: 95, gap_seconds: 20, eta_seconds: 2830,
@@ -23,7 +23,7 @@ const SMU = {
 
 test("SMU's status reads as it is built", () => {
   const s = normalizeStatus(SMU);
-  assert.equal(s.device.name, "ZBook");
+  assert.equal(s.device.name, "Zeta PC");
   assert.equal(s.device.active, true);
   assert.equal(s.tasks.length, 2);
   const [a, b] = s.tasks;
@@ -125,22 +125,22 @@ test("typed codes are forgiving", () => {
 });
 
 test("typed addresses become https base URLs", () => {
-  assert.equal(normalizeAddress("zbook.tail1234.ts.net"), "https://zbook.tail1234.ts.net");
-  assert.equal(normalizeAddress("https://ZBook.tail1234.ts.net/"), "https://zbook.tail1234.ts.net");
-  assert.equal(normalizeAddress("zbook.tail1234.ts.net:8443"), "https://zbook.tail1234.ts.net:8443");
-  assert.equal(normalizeAddress("zbook.tail1234.ts.net:443"), "https://zbook.tail1234.ts.net");
+  assert.equal(normalizeAddress("zeta.tail1234.ts.net"), "https://zeta.tail1234.ts.net");
+  assert.equal(normalizeAddress("https://Zeta.tail1234.ts.net/"), "https://zeta.tail1234.ts.net");
+  assert.equal(normalizeAddress("zeta.tail1234.ts.net:8443"), "https://zeta.tail1234.ts.net:8443");
+  assert.equal(normalizeAddress("zeta.tail1234.ts.net:443"), "https://zeta.tail1234.ts.net");
   assert.equal(normalizeAddress("mini1", "tail1234.ts.net"), "https://mini1.tail1234.ts.net");
   assert.equal(normalizeAddress("mini1"), "");
   assert.equal(normalizeAddress("http://localhost:8791"), "http://localhost:8791");
-  assert.equal(normalizeAddress("http://zbook.tail1234.ts.net"), "https://zbook.tail1234.ts.net");
+  assert.equal(normalizeAddress("http://zeta.tail1234.ts.net"), "https://zeta.tail1234.ts.net");
   assert.equal(normalizeAddress("bad host!"), "");
-  assert.equal(tailnetSuffix("https://zbook.tail1234.ts.net:8443"), "tail1234.ts.net");
+  assert.equal(tailnetSuffix("https://zeta.tail1234.ts.net:8443"), "tail1234.ts.net");
   assert.equal(tailnetSuffix("http://localhost:8791"), "");
 });
 
 test("QR text parses; anything else is refused", () => {
-  const qr = '{"lmk":1,"app":"smu","url":"https://zbook.tail1234.ts.net","pc":"a1b2","name":"ZBook","code":"k7q2-9xmp"}';
-  assert.deepEqual(parsePairing(qr), { app: "smu", url: "https://zbook.tail1234.ts.net", pc: "a1b2", name: "ZBook", code: "K7Q2-9XMP" });
+  const qr = '{"lmk":1,"app":"smu","url":"https://zeta.tail1234.ts.net","pc":"a1b2","name":"Zeta PC","code":"k7q2-9xmp"}';
+  assert.deepEqual(parsePairing(qr), { app: "smu", url: "https://zeta.tail1234.ts.net", pc: "a1b2", name: "Zeta PC", code: "K7Q2-9XMP" });
   assert.equal(parsePairing("https://example.com"), null);
   assert.equal(parsePairing('{"lmk":2,"url":"a.b","code":"K7Q2-9XMP"}'), null);
   assert.equal(parsePairing('{"lmk":1,"url":"a.b","code":"short"}'), null);
@@ -204,14 +204,14 @@ const entry = (key, app, device, tasks, extra = {}) => ({ key, app, device, pcId
 
 function board() {
   return buildGroups([
-    entry("smu:zb", "smu", "ZBook", [running("t1", "Gym list", 55, { needs_you: true, needs_you_reason: "A question" }),
+    entry("smu:zb", "smu", "Zeta PC", [running("t1", "Gym list", 55, { needs_you: true, needs_you_reason: "A question" }),
       task("t3", "Spring offers", { left: 0 })]),
-    entry("tabgod:zb", "tabgod", "ZBook", [running("g1", "Profiles A", 4)]),
-    entry("smu:m1", "smu", "Mini 1", [running("m1", "Club members", 140)]),
-    entry("tabgod:m1", "tabgod", "Mini 1", [task("g2", "Profiles B", { left: 12 })]),
-    entry("smu:m2", "smu", "Mini 2", [running("n1", "Book club", 0, { learned: false, eta_seconds: null, eta_at: null })]),
-    entry("tabgod:m2", "tabgod", "Mini 2", [running("g3", "Profiles C", 30, { needs_you: true, needs_you_reason: "Both AIs couldn't do a step" })]),
-    entry("smu:m10", "smu", "Mini 10", [running("x1", "Address book", 0, { learned: false, eta_seconds: null, eta_at: null })]),
+    entry("tabgod:zb", "tabgod", "Zeta PC", [running("g1", "Profiles A", 4)]),
+    entry("smu:m1", "smu", "Bench 1", [running("m1", "Club members", 140)]),
+    entry("tabgod:m1", "tabgod", "Bench 1", [task("g2", "Profiles B", { left: 12 })]),
+    entry("smu:m2", "smu", "Bench 2", [running("n1", "Book club", 0, { learned: false, eta_seconds: null, eta_at: null })]),
+    entry("tabgod:m2", "tabgod", "Bench 2", [running("g3", "Profiles C", 30, { needs_you: true, needs_you_reason: "Both AIs couldn't do a step" })]),
+    entry("smu:m10", "smu", "Bench 10", [running("x1", "Address book", 0, { learned: false, eta_seconds: null, eta_at: null })]),
     entry("smu:a2", "smu", "Alpha", [running("a1", "Club members", 140)]),
     entry("smu:dt", "smu", "Desktop", [], { status: null, error: "offline" }),
     entry("tabgod:l2", "tabgod", "Laptop 2", [], { status: null, error: "token" }),
@@ -221,7 +221,7 @@ function board() {
 }
 
 test("one card per PC: SMU and TabGod on one PC share it, SMU first", () => {
-  const zb = board().find((g) => g.name === "ZBook");
+  const zb = board().find((g) => g.name === "Zeta PC");
   assert.deepEqual(zb.apps.map((a) => a.key), ["smu:zb", "tabgod:zb"]);
   assert.deepEqual(zb.apps.map((a) => a.rows.map((r) => r.task.name)), [["Gym list"], ["Profiles A"]]);
   assert.equal(zb.needs, 1);
@@ -231,11 +231,11 @@ test("one card per PC: SMU and TabGod on one PC share it, SMU first", () => {
 
 test("card order: needs you, then running by least time left, then problems, checking, idle; ties by name", () => {
   assert.deepEqual(board().map((g) => `${g.state} ${g.name}`), [
-    "needs Mini 2", // needs you, by name ("Mini 2" before "ZBook")
-    "needs ZBook",
+    "needs Bench 2", // needs you, by name ("Bench 2" before "Zeta PC")
+    "needs Zeta PC",
     "running Alpha", // 140 min, tie: by name
-    "running Mini 1",
-    "running Mini 10", // only learning the form: no time yet
+    "running Bench 1",
+    "running Bench 10", // only learning the form: no time yet
     "token Laptop 2",
     "offline Desktop",
     "offline Old PC",
@@ -265,22 +265,22 @@ test("nothing silently disappears: every PC/app has its place, problems keep the
   assert.equal(appNote(dt.apps[0], "Desktop", NOW), "Can't reach Desktop · no answer yet");
   const l2 = b.find((g) => g.name === "Laptop 2");
   assert.match(appNote(l2.apps[0], "Laptop 2", NOW), /^No longer paired/);
-  const m1 = b.find((g) => g.name === "Mini 1");
-  assert.equal(appNote(m1.apps[1], "Mini 1", NOW), "Nothing running · 12 left");
+  const m1 = b.find((g) => g.name === "Bench 1");
+  assert.equal(appNote(m1.apps[1], "Bench 1", NOW), "Nothing running · 12 left");
 });
 
 test("a PC kept from before shows its rows but counts as checking until it answers", () => {
-  const g = buildGroups([entry("smu:z", "smu", "ZBook", [running("a", "A", 5)], { fresh: false, okAt: NOW - 60_000 })], NOW)[0];
+  const g = buildGroups([entry("smu:z", "smu", "Zeta PC", [running("a", "A", 5)], { fresh: false, okAt: NOW - 60_000 })], NOW)[0];
   assert.equal(g.apps[0].state, "connecting");
   assert.equal(g.apps[0].rows[0].stale, true);
   assert.equal(g.state, "connecting");
-  assert.equal(buildGroups([entry("smu:z", "smu", "ZBook", [running("a", "A", 5)])], NOW)[0].state, "running");
+  assert.equal(buildGroups([entry("smu:z", "smu", "Zeta PC", [running("a", "A", 5)])], NOW)[0].state, "running");
 });
 
 test("PCs without an id are told apart by name; a needs-you task that isn't running still shows", () => {
   const b = buildGroups([
-    entry("smu:a", "smu", "ZBook", [task("t", "Gym", { needs_you: true, needs_you_reason: "IWM needs you" })], { pcId: "" }),
-    entry("tabgod:b", "tabgod", "zbook", [], { pcId: "" }),
+    entry("smu:a", "smu", "Zeta PC", [task("t", "Gym", { needs_you: true, needs_you_reason: "IWM needs you" })], { pcId: "" }),
+    entry("tabgod:b", "tabgod", "zeta pc", [], { pcId: "" }),
   ], NOW);
   assert.equal(b.length, 1);
   assert.equal(b[0].state, "needs");
@@ -288,7 +288,7 @@ test("PCs without an id are told apart by name; a needs-you task that isn't runn
 });
 
 test("can't reach words and every card label", () => {
-  assert.equal(reachText("ZBook", NOW - 5 * 60_000, NOW), "Can't reach ZBook · last known 5 min ago");
+  assert.equal(reachText("Zeta PC", NOW - 5 * 60_000, NOW), "Can't reach Zeta PC · last known 5 min ago");
   assert.equal(reachText("", 0, NOW), "Can't reach the PC · no answer yet");
   for (const s of ["needs", "running", "offline", "token", "error", "connecting", "idle"]) assert.ok(GROUP_LABELS[s], s);
 });
@@ -368,17 +368,17 @@ test("kind: from the detail, else from SMU's own reasons; other SMU reasons are 
 });
 
 test("what to do: plain words naming the PC, for each app and kind", () => {
-  const todo = (app, reason, device = "ZBook", detail) => S.whatToDo(app, one({ needs_you: true, needs_you_reason: reason, detail }), device);
-  assert.equal(todo("smu", "Needs attention"), "On ZBook, open SMU and press I'll do this step, then do the step yourself.");
-  assert.equal(todo("smu", "A question"), "Answer SMU's question on ZBook.");
-  assert.equal(todo("smu", "IWM lost the page"), "Fix it in It Wasn't Me on ZBook; SMU carries on when It Wasn't Me moves on.");
-  assert.equal(todo("smu", "Is this the form's email?"), "On ZBook, open SMU and say whether this is the form's email.");
-  assert.equal(todo("smu", "Finish your own sign-up"), "On ZBook, finish your own sign-up in the browser, then press I've finished in SMU.");
-  assert.equal(todo("tabgod", "Both AIs couldn't do a step", "Mini 2"), "Open TabGod on Mini 2, the window was left for you on that profile.");
-  assert.equal(todo("smu", "", "ZBook", { kind: "new_kind" }), "Open SMU on ZBook to see what it needs.");
-  assert.equal(todo("smu", "A question", "ZBook", { what_to_do: "Press Yes on ZBook." }), "Press Yes on ZBook.");
+  const todo = (app, reason, device = "Zeta PC", detail) => S.whatToDo(app, one({ needs_you: true, needs_you_reason: reason, detail }), device);
+  assert.equal(todo("smu", "Needs attention"), "On Zeta PC, open SMU and press I'll do this step, then do the step yourself.");
+  assert.equal(todo("smu", "A question"), "Answer SMU's question on Zeta PC.");
+  assert.equal(todo("smu", "IWM lost the page"), "Fix it in It Wasn't Me on Zeta PC; SMU carries on when It Wasn't Me moves on.");
+  assert.equal(todo("smu", "Is this the form's email?"), "On Zeta PC, open SMU and say whether this is the form's email.");
+  assert.equal(todo("smu", "Finish your own sign-up"), "On Zeta PC, finish your own sign-up in the browser, then press I've finished in SMU.");
+  assert.equal(todo("tabgod", "Both AIs couldn't do a step", "Bench 2"), "Open TabGod on Bench 2, the window was left for you on that profile.");
+  assert.equal(todo("smu", "", "Zeta PC", { kind: "new_kind" }), "Open SMU on Zeta PC to see what it needs.");
+  assert.equal(todo("smu", "A question", "Zeta PC", { what_to_do: "Press Yes on Zeta PC." }), "Press Yes on Zeta PC.");
   assert.equal(todo("smu", "A question", ""), "Answer SMU's question on the PC.");
-  assert.equal(S.whatToDo("smu", one({ running: true }), "ZBook"), "");
+  assert.equal(S.whatToDo("smu", one({ running: true }), "Zeta PC"), "");
 });
 
 test("what's wrong: the full reason and the known facts; never blank", () => {

@@ -43,12 +43,18 @@ const RESULTS = ["failed", "skipped"];
 export const ANSWERS = ["skip", "do_it", "retry"];
 const QUESTION_ID = /^q_[0-9A-Za-z_-]{4,40}$/;
 
-// A question the phone can answer: { id, answers } with only the known answers, each once, in the PC's order;
+// A question the phone can answer: { id, answers, labels? } with only the known answers, each once, in the PC's order;
 // null when there is none or no answer is left.
 export function normalizeQuestion(raw) {
   if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || !QUESTION_ID.test(raw.id)) return null;
   const answers = [...new Set(Array.isArray(raw.answers) ? raw.answers : [])].filter((a) => ANSWERS.includes(a));
-  return answers.length ? { id: raw.id, answers } : null;
+  if (!answers.length) return null;
+  // A PC may name its own buttons ("labels": { "do_it": "I'll do this step" }): shown as it says, up to 40 characters.
+  const labels = {};
+  if (raw.labels && typeof raw.labels === "object" && !Array.isArray(raw.labels)) {
+    for (const a of answers) if (typeof raw.labels[a] === "string" && text(raw.labels[a], 40)) labels[a] = text(raw.labels[a], 40);
+  }
+  return Object.keys(labels).length ? { id: raw.id, answers, labels } : { id: raw.id, answers };
 }
 
 // The optional `detail` of a task (PROTOCOL.md): null when missing or unusable; at most 5 recent problems, newest first.

@@ -105,3 +105,21 @@ test("text wraps without one word alone on a line: pretty for text, balanced for
   assert.match(css, /text-wrap: pretty/);
   assert.match(css, /h1, \.bar h2[^{]*\{ text-wrap: balance; \}/);
 });
+
+test("wide screens: one card sits centred at a readable width, an odd last card goes under both columns, the first-run card is as wide as the header", () => {
+  const css = read("../app.css"), js = read("../app.js");
+  assert.match(css, /\.list > \.pc\.solo, \.list > \.pc\.span-all \{ grid-column: 1 \/ -1; width: min\(100%, 640px\); justify-self: center; \}/);
+  assert.match(css, /\.list > \.empty \{ width: 100%; \}/);
+  assert.match(js, /cards\.length % 2 \? cards\.pop\(\) : null/);
+  assert.match(js, /cards\.length === 1\) cards\[0\]\.classList\.add\("solo"\)/);
+});
+
+test("at 320 px the alert-key note of a paired app takes its own line, the buttons go under it", () => {
+  const css = read("../app.css");
+  const small = /@media \(max-width: 359px\) \{[\s\S]*?\n\}/.exec(css)[0];
+  assert.match(small, /\.pc-row \.row-text \{ flex-basis: 100%; \}/);
+});
+
+test("the devices under a PC use the same icon box as the PC's own line", () => {
+  assert.match(read("../app.js"), /el\("span", "pc-icon"\); \/\/ the same box[\s\S]{0,120}svg\(PHONE_GLYPH\)/);
+});

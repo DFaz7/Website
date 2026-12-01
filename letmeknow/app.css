@@ -366,7 +366,8 @@ svg { display: block; }
 .pc-row .row-actions .btn { padding: 0 12px; }
 .about { text-align: center; font-size: 13px; color: var(--muted); margin: 16px 0 0; }
 .devs { padding: 0 var(--pad) 8px; border-top: 1px solid var(--line); }
-.devs .row { padding: 8px 0; min-height: 48px; }
+.devs .row { padding: 8px 0; min-height: 48px; justify-content: flex-start; gap: 10px; }
+.devs .row > span:not(.pc-icon) { flex: 1; min-width: 0; }
 .devs .muted { padding: 12px 0 4px; }
 
 .seg { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--tile); gap: 2px; }
@@ -485,6 +486,9 @@ body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-botto
 /* The smallest phones (320-359 px): the buttons beside each paired app a little narrower, so the row stays one row */
 @media (max-width: 359px) {
   .pc-name { font-size: 17px; }
+  /* the alert-key note takes the whole line: the buttons go under it, never squeezing it */
+  .pc-row .row-text { flex-basis: 100%; }
+  .pc-row .row-actions { margin-left: 0; }
   .pc-row .row-actions { gap: 6px; }
   .pc-row .row-actions .btn { padding: 0 8px; font-size: 14px; }
 }
@@ -502,7 +506,9 @@ body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-botto
   .list-col { display: grid; gap: var(--gap); align-content: start; min-width: 0; }
   .list > .empty, .list > .add-more { grid-column: 1 / -1; }
   .list > .add-more { max-width: 480px; justify-self: center; }
-  .list > .empty { width: 100%; max-width: 640px; justify-self: center; }
+  .list > .empty { width: 100%; } /* the first-run card is as wide as the header above it */
+  /* One PC: its card in the middle at a readable width. An odd last card: centred under the two columns */
+  .list > .pc.solo, .list > .pc.span-all { grid-column: 1 / -1; width: min(100%, 640px); justify-self: center; }
 }
 
 @media (prefers-reduced-motion: reduce) {
