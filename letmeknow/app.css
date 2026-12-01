@@ -409,7 +409,7 @@ svg { display: block; }
 }
 .scan-box video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .scan-frame {
-  position: absolute; inset: 18%; border-radius: 22px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .4);
+  position: absolute; inset: 12% 18% 30%; border-radius: 22px; /* room under it for the note, even on the narrowest phone */ box-shadow: 0 0 0 999px rgba(0, 0, 0, .4);
   border: 3px solid rgba(255, 255, 255, .92);
 }
 .scan-note {
@@ -451,7 +451,7 @@ svg { display: block; }
 .progress { padding: var(--pad); display: grid; gap: 4px; }
 .progress .tiles { margin-bottom: 8px; }
 .progress .bar-track { margin-bottom: 6px; }
-.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .tile { background: var(--tile); border-radius: var(--radius-in); padding: 10px 12px; }
 .tile b { display: block; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .tile span { font-size: 13px; color: var(--muted); font-weight: 500; }
@@ -484,6 +484,7 @@ body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-botto
 
 /* The smallest phones (320-359 px): the buttons beside each paired app a little narrower, so the row stays one row */
 @media (max-width: 359px) {
+  .pc-name { font-size: 17px; }
   .pc-row .row-actions { gap: 6px; }
   .pc-row .row-actions .btn { padding: 0 8px; font-size: 14px; }
 }
@@ -510,5 +511,5 @@ body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-botto
   .pill.on::before { animation: none; }
 }
 
-/* Titles share their words evenly over their lines instead of leaving one on the last */
-h1, h2, h3, .wrong-title, .detail-task, .confirm-who { text-wrap: balance; }
+/* Short titles share their words evenly over their lines instead of leaving one on the last */
+h1, .bar h2, .empty h2, .alert-head h2 { text-wrap: balance; }

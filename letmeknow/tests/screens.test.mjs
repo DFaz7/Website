@@ -103,5 +103,5 @@ test("the devices list says a refused token is not a PC that can't be reached", 
 test("text wraps without one word alone on a line: pretty for text, balanced for titles", () => {
   const css = read("../app.css");
   assert.match(css, /text-wrap: pretty/);
-  assert.match(css, /h1, h2, h3[^{]*\{ text-wrap: balance; \}/);
+  assert.match(css, /h1, \.bar h2[^{]*\{ text-wrap: balance; \}/);
 });

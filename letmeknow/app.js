@@ -1334,8 +1334,8 @@ function setupAdd() {
     e.preventDefault();
     const url = normalizeAddress($("f-address").value, knownSuffix());
     const code = normalizeCode($("f-code").value);
-    if (!url) return message("Type the PC's address as shown on the PC, like my-pc.tail1234.ts.net.");
-    if (!code) return message("The code has 8 letters and numbers, like K7Q2-9XMP.");
+    if (!url) return message("Type the PC's address as shown on the PC, like my‑pc.tail1234.ts.net."); // non-breaking hyphens: the example stays in one piece
+    if (!code) return message("The code has 8 letters and numbers, like K7Q2‑9XMP.");
     scanned = null;
     pairTap({ url, code, app: null, pc: "", name: "" }, true);
   });

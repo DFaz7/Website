@@ -26,12 +26,12 @@
    "msgs": [
     "The camera isn't available. Allow it in Settings, or type the address and code shown under the QR code.",
     "Pair",
-    "Type the PC's address as shown on the PC, like my-pc.tail#.ts.net."
+    "Type the PC's address as shown on the PC, like my‑pc.tail#.ts.net."
    ],
    "calls": [],
    "status": 0,
    "appears": [
-    "Type the PC's address as shown on the PC, like my-pc.tail#.ts.net."
+    "Type the PC's address as shown on the PC, like my‑pc.tail#.ts.net."
    ]
   },
   "add-camera-off | button[data-close]: Cancel | click": {
@@ -243,12 +243,12 @@
    "msgs": [
     "Type the address and code shown under the QR code on the PC.",
     "Pair",
-    "Type the PC's address as shown on the PC, like my-pc.tail#.ts.net."
+    "Type the PC's address as shown on the PC, like my‑pc.tail#.ts.net."
    ],
    "calls": [],
    "status": 0,
    "appears": [
-    "Type the PC's address as shown on the PC, like my-pc.tail#.ts.net."
+    "Type the PC's address as shown on the PC, like my‑pc.tail#.ts.net."
    ]
   },
   "add-typed | button[data-close]: Cancel | click": {
@@ -337,7 +337,7 @@
    "msgs": [
     "Type the address and code shown under the QR code on the PC.",
     "Pair",
-    "Type the PC's address as shown on the PC, like my-pc.tail#.ts.net."
+    "Type the PC's address as shown on the PC, like my‑pc.tail#.ts.net."
    ],
    "calls": [],
    "status": 0
@@ -358,7 +358,7 @@
    "msgs": [
     "Type the address and code shown under the QR code on the PC.",
     "Pair",
-    "Type the PC's address as shown on the PC, like my-pc.tail#.ts.net."
+    "Type the PC's address as shown on the PC, like my‑pc.tail#.ts.net."
    ],
    "calls": [],
    "status": 0
@@ -370,7 +370,7 @@
    "msgs": [
     "Type the address and code shown under the QR code on the PC.",
     "Pair",
-    "Type the PC's address as shown on the PC, like my-pc.tail#.ts.net."
+    "Type the PC's address as shown on the PC, like my‑pc.tail#.ts.net."
    ],
    "calls": [],
    "status": 0,
@@ -386,7 +386,7 @@
    "msgs": [
     "Type the address and code shown under the QR code on the PC.",
     "Pair",
-    "Type the PC's address as shown on the PC, like my-pc.tail#.ts.net."
+    "Type the PC's address as shown on the PC, like my‑pc.tail#.ts.net."
    ],
    "calls": [],
    "status": 0
@@ -398,7 +398,7 @@
    "msgs": [
     "Type the address and code shown under the QR code on the PC.",
     "Pair",
-    "Type the PC's address as shown on the PC, like my-pc.tail#.ts.net."
+    "Type the PC's address as shown on the PC, like my‑pc.tail#.ts.net."
    ],
    "calls": [],
    "status": 0,
@@ -432,7 +432,7 @@
    "msgs": [
     "Type the address and code shown under the QR code on the PC.",
     "Pair",
-    "The code has # letters and numbers, like K#Q#-#XMP."
+    "The code has # letters and numbers, like K#Q#‑#XMP."
    ],
    "calls": [],
    "status": 0
@@ -453,7 +453,7 @@
    "msgs": [
     "Type the address and code shown under the QR code on the PC.",
     "Pair",
-    "The code has # letters and numbers, like K#Q#-#XMP."
+    "The code has # letters and numbers, like K#Q#‑#XMP."
    ],
    "calls": [],
    "status": 0,
@@ -469,7 +469,7 @@
    "msgs": [
     "Type the address and code shown under the QR code on the PC.",
     "Pair",
-    "The code has # letters and numbers, like K#Q#-#XMP."
+    "The code has # letters and numbers, like K#Q#‑#XMP."
    ],
    "calls": [],
    "status": 0,
@@ -485,7 +485,7 @@
    "msgs": [
     "Type the address and code shown under the QR code on the PC.",
     "Pair",
-    "The code has # letters and numbers, like K#Q#-#XMP."
+    "The code has # letters and numbers, like K#Q#‑#XMP."
    ],
    "calls": [],
    "status": 0
@@ -497,7 +497,7 @@
    "msgs": [
     "Type the address and code shown under the QR code on the PC.",
     "Pair",
-    "The code has # letters and numbers, like K#Q#-#XMP."
+    "The code has # letters and numbers, like K#Q#‑#XMP."
    ],
    "calls": [],
    "status": 0,
