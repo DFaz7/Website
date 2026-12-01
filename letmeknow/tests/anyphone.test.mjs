@@ -28,12 +28,12 @@ test("anyphone: told apart by its port when the PC does not say which app it is"
 });
 
 test("anyphone: its QR code pairs, with the port kept in the address", () => {
-  const qr = JSON.stringify({ lmk: 1, app: "anyphone", url: "https://farm.tail1234.ts.net:8444", pc: "a1b2c3d4e5f60718", name: "Mini 1", code: "K7Q2-9XMP" });
+  const qr = JSON.stringify({ lmk: 1, app: "anyphone", url: "https://farm.tail1234.ts.net:8444", pc: "a1b2c3d4e5f60718", name: "Workshop PC", code: "K7Q2-9XMP" });
   const p = S.parsePairing(qr);
   assert.equal(p.app, "anyphone");
   assert.equal(p.url, "https://farm.tail1234.ts.net:8444");
   assert.equal(p.pc, "a1b2c3d4e5f60718");
-  assert.equal(p.name, "Mini 1");
+  assert.equal(p.name, "Workshop PC");
   assert.equal(S.normalizeAddress("farm.tail1234.ts.net:8444"), "https://farm.tail1234.ts.net:8444");
   assert.equal(S.tailnetSuffix(p.url), "tail1234.ts.net");
   // One PC running SMU, TabGod and AnyPhone is three entries, never one replacing another.
@@ -42,14 +42,14 @@ test("anyphone: its QR code pairs, with the port kept in the address", () => {
 });
 
 test("anyphone: a run shows its time left on the PC's card, after SMU and TabGod", () => {
-  const status = (app, tasks) => S.normalizeStatus({ app, device: { name: "Mini 1", id: "a1b2c3d4e5f60718", active: true }, tasks });
+  const status = (app, tasks) => S.normalizeStatus({ app, device: { name: "Workshop PC", id: "a1b2c3d4e5f60718", active: true }, tasks });
   const run = { id: "r1", name: "Send run", done: 12, failed: 1, left: 30, running: true, needs_you: false, needs_you_reason: null,
     per_person_seconds: 9, eta_seconds: 270, eta_at: new Date(NOW + 270_000).toISOString() };
   const s = status("anyphone", [run]);
   const [t] = s.tasks;
   assert.deepEqual([t.name, t.done, t.failed, t.left, t.running, t.learned, t.perPersonSeconds], ["Send run", 12, 1, 30, true, null, 9]);
   assert.equal(S.rowTime(t, NOW, NOW).left, "5 min", "no `learned` sent: the time shows, not SMU's 'learning the form'");
-  const entry = (app, st) => ({ key: `${app}:a1b2c3d4e5f60718`, app, device: "Mini 1", pcId: "a1b2c3d4e5f60718", fetchedAt: NOW, okAt: NOW, error: "", status: st });
+  const entry = (app, st) => ({ key: `${app}:a1b2c3d4e5f60718`, app, device: "Workshop PC", pcId: "a1b2c3d4e5f60718", fetchedAt: NOW, okAt: NOW, error: "", status: st });
   const groups = S.buildGroups([entry("anyphone", s), entry("tabgod", status("tabgod", [])), entry("smu", status("smu", []))], NOW);
   assert.equal(groups.length, 1, "one card for the PC");
   assert.deepEqual(groups[0].apps.map((a) => a.app), ["smu", "tabgod", "anyphone"]);
@@ -62,13 +62,13 @@ test("anyphone: a run shows its time left on the PC's card, after SMU and TabGod
 
 test("anyphone: a wait names AnyPhone, and the PC's own sentence wins", () => {
   const [t] = S.normalizeStatus({ app: "anyphone", tasks: [{ id: "r1", name: "Send run", needs_you: true, needs_you_reason: "Needs attention" }] }).tasks;
-  assert.equal(S.whatToDo("anyphone", t, "Mini 1"), "Open AnyPhone on Mini 1 to see what it needs.");
+  assert.equal(S.whatToDo("anyphone", t, "Workshop PC"), "Open AnyPhone on Workshop PC to see what it needs.");
   assert.equal(S.whatToDo("anyphone", t, ""), "Open AnyPhone on the PC to see what it needs.");
   const [own] = S.normalizeStatus({ app: "anyphone", tasks: [{ id: "r1", name: "Send run", needs_you: true, needs_you_reason: "Needs attention",
-    detail: { kind: "attention", what_to_do: "On Mini 1, open AnyPhone and plug phone 4 back in." } }] }).tasks;
-  assert.equal(S.whatToDo("anyphone", own, "Mini 1"), "On Mini 1, open AnyPhone and plug phone 4 back in.");
-  assert.equal(S.whatToDo("tabgod", t, "Mini 1"), "Open TabGod on Mini 1, the window was left for you on that profile.");
-  assert.equal(S.whatToDo("other", t, "Mini 1"), "Open the app on Mini 1 to see what it needs.");
+    detail: { kind: "attention", what_to_do: "On Workshop PC, open AnyPhone and plug phone 4 back in." } }] }).tasks;
+  assert.equal(S.whatToDo("anyphone", own, "Workshop PC"), "On Workshop PC, open AnyPhone and plug phone 4 back in.");
+  assert.equal(S.whatToDo("tabgod", t, "Workshop PC"), "Open TabGod on Workshop PC, the window was left for you on that profile.");
+  assert.equal(S.whatToDo("other", t, "Workshop PC"), "Open the app on Workshop PC to see what it needs.");
 });
 
 function loadWorker() {
@@ -94,15 +94,15 @@ function loadWorker() {
 
 test("anyphone: its alerts are tagged and opened as AnyPhone's, not as another app's", async () => {
   const w = loadWorker();
-  const base = { v: 1, app: "anyphone", pc: "a1b2c3d4e5f60718", pc_name: "Mini 1", task: "r1", task_name: "Receive run", at: "2026-11-01T00:12:31+00:00" };
-  await w.fire({ ...base, kind: "finished", title: "Mini 1 finished", body: "Receive run: done - 40 done, 2 failed" });
+  const base = { v: 1, app: "anyphone", pc: "a1b2c3d4e5f60718", pc_name: "Workshop PC", task: "r1", task_name: "Receive run", at: "2026-11-01T00:12:31+00:00" };
+  await w.fire({ ...base, kind: "finished", title: "Workshop PC finished", body: "Receive run: done - 40 done, 2 failed" });
   await w.fire({ ...base, kind: "finished" });
   const [own, words] = w.shown;
-  assert.equal(own.title, "Mini 1 finished");
+  assert.equal(own.title, "Workshop PC finished");
   assert.equal(own.options.body, "Receive run: done - 40 done, 2 failed");
   assert.equal(own.options.tag, "anyphone-a1b2c3d4e5f60718-r1");
   assert.deepEqual({ ...own.options.data }, { app: "anyphone", pc: "a1b2c3d4e5f60718", task: "r1", kind: "finished" });
-  assert.equal(words.title, "Mini 1 finished");
+  assert.equal(words.title, "Workshop PC finished");
   assert.equal(words.options.body, "Receive run: done");
 });
 

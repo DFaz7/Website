@@ -21,7 +21,7 @@ test("a question: known answers only, each once, in the PC's order; anything odd
 });
 
 test("/v1/status carries a task's question in its detail; a task without one has null", () => {
-  const s = normalizeStatus({ device: { name: "ZBook", id: "a1" }, tasks: [
+  const s = normalizeStatus({ device: { name: "Office PC", id: "a1" }, tasks: [
     { id: "t1", name: "Gym list", needs_you: true, needs_you_reason: "Needs attention",
       detail: { kind: "attention", question: { id: Q, answers: ["skip", "do_it", "retry"] } } },
     { id: "t2", name: "Book club", detail: { kind: "attention" } },
@@ -45,8 +45,8 @@ test("a refusal shows the PC's own words, masked; otherwise plain words for what
   assert.deepEqual(resultOf("skip", { error: stale }), { ok: false, text: "That question is over: SMU isn't waiting on it any more." });
   const leak = new ApiError("http", 409, { error: "refused", message: "Not for jo@example.com at 10.0.0.2" });
   assert.equal(resultOf("skip", { error: leak }).text, "Not for [email] at [address]");
-  assert.match(resultOf("skip", { error: new ApiError("offline") }, "ZBook").text, /^Couldn't reach ZBook/);
-  assert.match(resultOf("skip", { error: new ApiError("token", 401) }, "ZBook").text, /Pair it again/);
+  assert.match(resultOf("skip", { error: new ApiError("offline") }, "Office PC").text, /^Couldn't reach Office PC/);
+  assert.match(resultOf("skip", { error: new ApiError("token", 401) }, "Office PC").text, /Pair it again/);
   assert.match(resultOf("skip", { error: new ApiError("slow", 429) }).text, /Wait a moment/);
   assert.match(resultOf("skip", { error: new ApiError("http", 404, { error: "not found" }) }).text, /can't take answers/);
   assert.match(resultOf("skip", { error: new ApiError("http", 500, null) }).text, /Answer it on the PC/);
@@ -101,8 +101,8 @@ function loadWorker({ windows = [] } = {}) {
   return { shown, opened, fire };
 }
 
-const base = { v: 1, app: "smu", pc: "a1b2c3d4e5f60718", pc_name: "ZBook", task: "t1", task_name: "Gym list",
-  kind: "needs_you", title: "ZBook needs you", body: "Gym list: Needs attention", at: "2026-11-07T22:00:00+00:00" };
+const base = { v: 1, app: "smu", pc: "a1b2c3d4e5f60718", pc_name: "Office PC", task: "t1", task_name: "Gym list",
+  kind: "needs_you", title: "Office PC needs you", body: "Gym list: Needs attention", at: "2026-11-07T22:00:00+00:00" };
 const pushEvent = (p) => ({ data: { json: () => p } });
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
@@ -162,4 +162,11 @@ test("worker and app: the same button words", () => {
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
   const labels = /const ANSWER_LABELS = (\{[^}]*\});/.exec(sw)[1];
   assert.deepEqual(plain(vm.runInNewContext(`(${labels})`)), LABELS);
+});
+
+test("a button label the PC sends is the one shown; without one the phone's own label", () => {
+  const q = normalizeQuestion({ id: Q, answers: ["do_it", "skip", "retry"], labels: { do_it: "I'll do this step", skip: 5, retry: "  " } });
+  assert.deepEqual(q.labels, { do_it: "I'll do this step" });
+  assert.deepEqual(answerView(q, null).buttons.map((b) => b.label), ["I'll do this step", LABELS.retry, LABELS.skip]);
+  assert.equal(normalizeQuestion({ id: Q, answers: ["skip"], labels: [] }).labels, undefined);
 });

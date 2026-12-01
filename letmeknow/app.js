@@ -14,7 +14,7 @@ import {
   reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.4.0";
+export const VERSION = "2.4.1";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -141,6 +141,7 @@ const GLYPH = {
 };
 const PC_GLYPH = ["M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 14.5z",
   "M9 20h6M12 16v4"];
+const PHONE_GLYPH = ["M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M11 18h2"];
 const CHEVRON = ["M9 5l7 7-7 7"];
 const BELL = ["M6 9a6 6 0 1 1 12 0c0 4.5 1.8 6.3 2.5 7H3.5C4.2 15.3 6 13.5 6 9z", "M10 19.5a2 2 0 0 0 4 0"];
 const SHARE = ["M12 3v12", "M8 7l4-4 4 4", "M6 11H5v9h14v-9h-1"];
@@ -329,6 +330,7 @@ function renderList() {
   const now = Date.now();
   if (!state.pcs.length) {
     list.replaceChildren(emptyState());
+    $("home").classList.remove("solo");
     $("summary").hidden = true;
     tick();
     return;
@@ -340,7 +342,10 @@ function renderList() {
     // Two columns, each card in the shorter one so far: no hole beside a tall card, and the first two cards (the
     // most urgent) side by side at the top. Measured in the left column first; both columns are as wide.
     const a = el("div", "list-col"), b = el("div", "list-col");
-    list.replaceChildren(a, b, add);
+    // An odd count: the last (least urgent) card goes under both columns, centred, so no column ends half empty.
+    const last = cards.length % 2 ? cards.pop() : null;
+    if (last) last.classList.add("span-all");
+    list.replaceChildren(a, b, ...(last ? [last] : []), add);
     a.append(...cards);
     const heights = cards.map((c) => c.offsetHeight);
     let ha = 0, hb = 0;
@@ -353,8 +358,12 @@ function renderList() {
         hb += heights[i];
       }
     });
-  } else list.replaceChildren(...cards, add);
+  } else {
+    if (wide.matches && cards.length === 1) cards[0].classList.add("solo");
+    list.replaceChildren(...cards, add);
+  }
   $("summary").hidden = false;
+  $("home").classList.toggle("solo", wide.matches && cards.length === 1);
   if (had) {
     const again = [...list.querySelectorAll("[data-row]")].find((n) => n.dataset.row === had);
     if (again) again.focus({ preventScroll: true });
@@ -1334,8 +1343,8 @@ function setupAdd() {
     e.preventDefault();
     const url = normalizeAddress($("f-address").value, knownSuffix());
     const code = normalizeCode($("f-code").value);
-    if (!url) return message("Type the PC's address as shown on the PC, like my-pc.tail1234.ts.net.");
-    if (!code) return message("The code has 8 letters and numbers, like K7Q2-9XMP.");
+    if (!url) return message("Type the PC's address as shown on the PC, like my‑pc.tail1234.ts.net."); // non-breaking hyphens: the example stays in one piece
+    if (!code) return message("The code has 8 letters and numbers, like K7Q2‑9XMP.");
     scanned = null;
     pairTap({ url, code, app: null, pc: "", name: "" }, true);
   });
@@ -1445,9 +1454,11 @@ async function toggleDevices(pc, row, btn) {
     for (const d of Array.isArray(r.devices) ? r.devices : []) {
       const line = el("div", "row");
       const name = typeof d.name === "string" ? d.name.slice(0, 40) : "Device";
+      const icon = el("span", "pc-icon"); // the same box as the PC's own icon, so the lines under it line up
+      icon.append(svg(PHONE_GLYPH));
       const label = el("span", null, d.me ? `${name} (this one)` : name);
       label.append(el("span", "sub", d.push ? "Gets alerts" : "No alerts"));
-      line.append(label);
+      line.append(icon, label);
       if (!d.me) {
         line.append(button("Remove", "btn small danger", async () => {
           if (!confirm(`Remove ${name} from ${pcName(pc)}? It stops getting status and alerts from this PC.`)) return;
@@ -1462,8 +1473,11 @@ async function toggleDevices(pc, row, btn) {
       box.append(line);
     }
     if (!box.children.length) box.append(el("p", "muted", "No devices."));
-  } catch {
-    box.replaceChildren(el("p", "muted", `Can't reach ${pcName(pc)} right now.`));
+  } catch (e) {
+    // A refused token is a PC that answers: "can't reach" would send the person to Tailscale for nothing.
+    box.replaceChildren(el("p", "muted", e && e.kind === "token"
+      ? `${pcName(pc)} no longer knows this device. Tap Remove, then pair it again.`
+      : `Can't reach ${pcName(pc)} right now.`));
   }
 }
 

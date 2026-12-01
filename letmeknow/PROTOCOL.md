@@ -146,22 +146,24 @@ SMU's existing `status_view()` plus `"app"` and `"protocol"`:
 ```json
 "detail": {"kind": "attention", "step": "Date of birth", "page": "Step 2 of 4",
            "since": "2026-11-01T02:41:00+00:00",
-           "what_to_do": "On Office PC, open SMU, press Show SMU, do the step yourself, then press Carry on.",
+           "what_to_do": "On Office PC, open SMU and press I'll do this step, then do the step yourself.",
            "recent": [{"at": "2026-11-01T02:30:12+00:00", "result": "failed",
                        "reason": "The form said the email is already in use"}]}
 ```
 - Every key is optional; send `detail` whenever there is something in it (also on running tasks without a wait,
   for `recent`). The phone shows what is there and falls back to its own words for the rest.
-- `kind`: what the wait is. `attention` (stuck on a step, Show SMU), `question` (SMU asks something),
+- `kind`: what the wait is. `attention` (stuck on a step: press I'll do this step, then do the step yourself), `question` (SMU asks something),
   `email_check` ("Is this the form's email?"), `watching` (the user fills while SMU watches), `finish` (the user's
   own sign-up to finish), `iwm` (It Wasn't Me's own notice), `stuck` (TabGod left a profile window for the user). Lower
   case letters and `_`, at most 24; new kinds may be added (the phone shows the reason and a generic step).
 - `step`: the label of the field or step it's stuck on (at most 80 characters). `page`: the page title, or
-  "step n of m" (at most 80). `since`: ISO 8601 with offset, when the wait began.
+  "step n of m" (at most 80). Both are optional: a PC that does not know them leaves them out. `since`: ISO 8601 with
+  offset, when the wait began.
 - `what_to_do`: one plain sentence naming the PC and the buttons to press (at most 240). Missing: the phone uses its
   own sentence for the app and kind.
 - `recent`: the last problems on this task, newest first, **at most 5**: `{"at": ISO, "result": "failed" |
-  "skipped", "reason": "<sentence, at most 200>"}`.
+  "skipped", "reason": "<sentence, at most 200>"}`. A PC may send `"at": null` when it does not know the time; the phone
+  then shows no time for that problem.
 - `question` (1.1): `{"id": "q_3f9a1c2b7d4e", "answers": ["skip", "do_it", "retry"]}` while this wait can be
   answered from the phone (see Answers). Left out once it is answered or over.
 

@@ -90,13 +90,13 @@ async function view(name, w, h, ua, theme, script = "", full = false) {
   console.log("saved", name);
 }
 
-// QueFix in every look mock_pc.py has (LMK_SCENES=quefix): ZBook's QueFix row on the home screen, its list, and the
+// QueFix in every look mock_pc.py has (LMK_SCENES=quefix): Office PC's QueFix row on the home screen, its list, and the
 // list scrolled to the bottom, at three phone sizes in both themes. LMK_QF picks some looks, LMK_QF_SIZES some sizes.
-const QF_PC = 8792; // ZBook's TabGod
+const QF_PC = 8792; // Office PC's TabGod
 const QF_LOOKS = (process.env.LMK_QF || "in-order-60,out-1,out-many,near,unsure,bars,one,cap,long-names,manual-old,live,stale,off").split(",");
 const QF_SIZES = { "375": [375, 812], "320": [320, 568], "430": [430, 932] };
 const devGet = async (port, path) => (await fetch(`http://localhost:${port}${path}`)).json();
-const zbookRow = `[...document.querySelectorAll("#list .pc")].find((c) => c.querySelector(".pc-name").textContent === "ZBook")
+const zbookRow = `[...document.querySelectorAll("#list .pc")].find((c) => c.querySelector(".pc-name").textContent === "Office PC")
   ?.querySelector(".quefix-row")`;
 // One QueFix photo: the theme is set before the one page load (the site is already open), then `steps` runs.
 async function qshot(name, w, h, theme, steps) {
@@ -229,9 +229,9 @@ try {
   }
   if (scenes.includes("detail")) {
     for (const theme of ["dark", "light"]) {
-      await view(`iphone-detail-attention-${theme}`, 390, 844, IPHONE_UA, theme, detail("ZBook", "Gym list"), true);
+      await view(`iphone-detail-attention-${theme}`, 390, 844, IPHONE_UA, theme, detail("Office PC", "Gym list"), true);
     }
-    await view("iphone-detail-tabgod-dark", 390, 844, IPHONE_UA, "dark", detail("Mini 2", "Profiles batch C"), true);
+    await view("iphone-detail-tabgod-dark", 390, 844, IPHONE_UA, "dark", detail("Spare room PC", "Profiles batch C"), true);
     // Back: the button (through history), then the browser's own back, both return to the list.
     const back = await evaluate(`(async () => {
       const wait = () => new Promise((r) => setTimeout(r, 300));

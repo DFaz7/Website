@@ -79,6 +79,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: contain;
+  text-wrap: pretty; /* no single word alone on the last line of a sentence */
   overflow-x: clip; /* the screen slide never makes the page scroll sideways */
 }
 [hidden] { display: none !important; }
@@ -138,7 +139,7 @@ svg { display: block; }
 .pc-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .pc-needs .pc-icon { background: var(--red-soft); color: var(--red); }
 .pc-running .pc-icon { background: var(--green-soft); color: var(--green); }
-.pc-name { flex: 1; min-width: 0; margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-name { flex: 1; min-width: 0; margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -.015em; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 
 .app-sec { border-top: 1px solid var(--line); padding: 12px var(--pad); display: grid; gap: 10px; }
 .app-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 28px; }
@@ -288,7 +289,7 @@ svg { display: block; }
 .empty .steps { text-align: left; width: 100%; max-width: 460px; padding: 14px; border-radius: var(--radius-in); background: var(--card-2); }
 .empty .btn.big { margin-top: 4px; max-width: 460px; }
 /* The first-run card: Tailscale on both, the same account, then pair; notes for this kind of phone; the guide */
-.setup-steps li .btn { display: flex; width: max-content; margin-top: 8px; }
+.setup-steps li .btn { display: flex; width: max-content; max-width: 100%; margin-top: 8px; text-align: center; }
 .setup-steps a:not(.btn) { color: var(--accent); }
 .empty > .setup-later { color: var(--text); font-weight: 600; }
 .empty > .setup-note { max-width: 460px; font-size: 14px; }
@@ -323,7 +324,11 @@ svg { display: block; }
 .bar { display: grid; grid-template-columns: 88px 1fr 88px; align-items: center; min-height: 52px; margin-bottom: 8px; }
 .bar h2 { margin: 0; text-align: center; font-size: 17px; font-weight: 650; }
 .bar-mid { min-width: 0; display: grid; justify-items: center; }
+/* A long PC name wraps to up to three lines in the detail view's top bar, so it can be read in full */
 .bar-mid h2 { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#detail .bar-mid h2 {
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+}
 .bar-sub { margin: 1px 0 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 /* The detail view's top bar stays at the top while a long list (QueFix's 100 windows) scrolls under it, so the PC
    and the scan's age are always in sight. */
@@ -361,7 +366,9 @@ svg { display: block; }
 .pc-row .row-actions .btn { padding: 0 12px; }
 .about { text-align: center; font-size: 13px; color: var(--muted); margin: 16px 0 0; }
 .devs { padding: 0 var(--pad) 8px; border-top: 1px solid var(--line); }
-.devs .row { padding: 8px 0; min-height: 48px; }
+.devs + .row { border-top: 1px solid var(--line); }
+.devs .row { padding: 8px 0; min-height: 48px; justify-content: flex-start; gap: 10px; }
+.devs .row > span:not(.pc-icon) { flex: 1; min-width: 0; }
 .devs .muted { padding: 12px 0 4px; }
 
 .seg { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--tile); gap: 2px; }
@@ -404,7 +411,7 @@ svg { display: block; }
 }
 .scan-box video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .scan-frame {
-  position: absolute; inset: 18%; border-radius: 22px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .4);
+  position: absolute; inset: 12% 18% 30%; border-radius: 22px; /* room under it for the note, even on the narrowest phone */ box-shadow: 0 0 0 999px rgba(0, 0, 0, .4);
   border: 3px solid rgba(255, 255, 255, .92);
 }
 .scan-note {
@@ -446,7 +453,7 @@ svg { display: block; }
 .progress { padding: var(--pad); display: grid; gap: 4px; }
 .progress .tiles { margin-bottom: 8px; }
 .progress .bar-track { margin-bottom: 6px; }
-.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .tile { background: var(--tile); border-radius: var(--radius-in); padding: 10px 12px; }
 .tile b { display: block; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .tile span { font-size: 13px; color: var(--muted); font-weight: 500; }
@@ -469,6 +476,9 @@ svg { display: block; }
   box-shadow: 0 8px 30px rgba(0, 0, 0, .35);
 }
 
+/* The update bar floats over the bottom: the page leaves room under its last button */
+body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-bottom) + 84px); }
+
 @media (min-width: 700px) {
   :root { --pad: 20px; --gap: 16px; }
   .top h1 { font-size: 34px; }
@@ -476,6 +486,10 @@ svg { display: block; }
 
 /* The smallest phones (320-359 px): the buttons beside each paired app a little narrower, so the row stays one row */
 @media (max-width: 359px) {
+  .pc-name { font-size: 17px; }
+  /* the alert-key note takes the whole line: the buttons go under it, never squeezing it */
+  .pc-row .row-text { flex-basis: 100%; }
+  .pc-row .row-actions { margin-left: 0; }
   .pc-row .row-actions { gap: 6px; }
   .pc-row .row-actions .btn { padding: 0 8px; font-size: 14px; }
 }
@@ -493,7 +507,13 @@ svg { display: block; }
   .list-col { display: grid; gap: var(--gap); align-content: start; min-width: 0; }
   .list > .empty, .list > .add-more { grid-column: 1 / -1; }
   .list > .add-more { max-width: 480px; justify-self: center; }
-  .list > .empty { width: 100%; max-width: 640px; justify-self: center; }
+  .list > .empty { width: 100%; } /* the first-run card is as wide as the header above it */
+  /* One PC: its card in the middle at a readable width. An odd last card: centred under the two columns */
+  .list > .pc.solo, .list > .pc.span-all { grid-column: 1 / -1; justify-self: center; }
+  .list > .pc.solo { width: min(100%, 640px); }
+  .list > .pc.span-all { width: calc((100% - var(--gap)) / 2); } /* as wide as one column */
+  /* With one PC the header, the alerts step and the card share its width */
+  .view.home.solo .top, .view.home.solo .alert-slot { width: min(100%, 640px); margin-left: auto; margin-right: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -501,3 +521,6 @@ svg { display: block; }
   .pull, .bar-done, .bar-failed, .pc, .btn, .task { transition: none; }
   .pill.on::before { animation: none; }
 }
+
+/* Short titles share their words evenly over their lines instead of leaving one on the last */
+h1, .bar h2, .empty h2, .alert-head h2 { text-wrap: balance; }

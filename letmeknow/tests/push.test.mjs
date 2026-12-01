@@ -267,14 +267,14 @@ function loadWorker({ windows = [] } = {}) {
 }
 
 const pushEvent = (payload) => ({ data: { json: () => (typeof payload === "string" ? JSON.parse(payload) : payload) } });
-const base = { v: 1, app: "smu", pc: "a1b2c3d4e5f60718", pc_name: "ZBook", task: "t1", task_name: "Gym list",
+const base = { v: 1, app: "smu", pc: "a1b2c3d4e5f60718", pc_name: "Office PC", task: "t1", task_name: "Gym list",
   at: "2026-11-01T00:12:31+00:00" };
 
 test("worker: the PC's own title and body are shown, tagged per PC and task, with where a tap goes", async () => {
   const w = loadWorker();
-  await w.fire("push", pushEvent({ ...base, kind: "needs_you", title: "ZBook needs you", body: "Gym list: A question" }));
+  await w.fire("push", pushEvent({ ...base, kind: "needs_you", title: "Office PC needs you", body: "Gym list: A question" }));
   const [n] = w.shown;
-  assert.equal(n.title, "ZBook needs you");
+  assert.equal(n.title, "Office PC needs you");
   assert.equal(n.options.body, "Gym list: A question");
   assert.equal(n.options.tag, "smu-a1b2c3d4e5f60718-t1");
   assert.equal(n.options.renotify, true);
@@ -286,37 +286,37 @@ test("worker: its own words for every kind when title and body are missing, incl
   const w = loadWorker();
   for (const kind of ["needs_you", "finished", "failed", "stopped", "test"]) await w.fire("push", pushEvent({ ...base, kind }));
   await w.fire("push", pushEvent({ ...base, kind: "stopped", reason: "quiet" }));
-  await w.fire("push", pushEvent({ v: 1, kind: "stopped", reason: "quiet", pc_name: "ZBook" }));
+  await w.fire("push", pushEvent({ v: 1, kind: "stopped", reason: "quiet", pc_name: "Office PC" }));
   assert.deepEqual(w.shown.map((n) => [n.title, n.options.body]), [
-    ["ZBook needs you", "Gym list: open Let Me Know to see why"],
-    ["ZBook finished", "Gym list: done"],
-    ["ZBook: a run stopped", "Gym list: stopped on an error"],
-    ["ZBook: a run stopped", "Gym list: stopped"],
-    ["Test alert from ZBook", "Alerts work on this device."],
-    ["ZBook went quiet", "Gym list: no word from ZBook (it may be off or crashed)"],
-    ["ZBook went quiet", "No word from ZBook (it may be off or crashed)"],
+    ["Office PC needs you", "Gym list: open Let Me Know to see why"],
+    ["Office PC finished", "Gym list: done"],
+    ["Office PC: a run stopped", "Gym list: stopped on an error"],
+    ["Office PC: a run stopped", "Gym list: stopped"],
+    ["Test alert from Office PC", "Alerts work on this device."],
+    ["Office PC went quiet", "Gym list: no word from Office PC (it may be off or crashed)"],
+    ["Office PC went quiet", "No word from Office PC (it may be off or crashed)"],
   ]);
 });
 
 test("worker: the went-quiet push as the PCs send it shows as sent", async () => {
   const w = loadWorker();
-  await w.fire("push", pushEvent({ ...base, kind: "stopped", reason: "quiet", title: "ZBook went quiet",
-    body: "Gym list: no word from ZBook since 01:52 (it may be off or crashed)" }));
-  assert.equal(w.shown[0].title, "ZBook went quiet");
-  assert.equal(w.shown[0].options.body, "Gym list: no word from ZBook since 01:52 (it may be off or crashed)");
+  await w.fire("push", pushEvent({ ...base, kind: "stopped", reason: "quiet", title: "Office PC went quiet",
+    body: "Gym list: no word from Office PC since 01:52 (it may be off or crashed)" }));
+  assert.equal(w.shown[0].title, "Office PC went quiet");
+  assert.equal(w.shown[0].options.body, "Gym list: no word from Office PC since 01:52 (it may be off or crashed)");
 });
 
 test("worker: a went-quiet push with since shows that time on this device's clock, whatever body was sent", async () => {
   const w = loadWorker();
   const since = "2026-11-01T01:52:00Z";
   const hhmm = new Date(Date.parse(since)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  await w.fire("push", pushEvent({ ...base, kind: "stopped", reason: "quiet", since, title: "ZBook went quiet",
-    body: "Gym list: no word from ZBook since 01:52 (it may be off or crashed)" }));
-  await w.fire("push", pushEvent({ v: 1, kind: "stopped", reason: "quiet", pc_name: "ZBook", since,
-    body: "Gym list: no word from ZBook (it may be off or crashed)" }));
-  assert.equal(w.shown[0].options.body, `Gym list: no word from ZBook since ${hhmm} (it may be off or crashed)`);
-  assert.equal(w.shown[1].options.body, `No word from ZBook since ${hhmm} (it may be off or crashed)`);
-  assert.equal(w.shown[0].title, "ZBook went quiet");
+  await w.fire("push", pushEvent({ ...base, kind: "stopped", reason: "quiet", since, title: "Office PC went quiet",
+    body: "Gym list: no word from Office PC since 01:52 (it may be off or crashed)" }));
+  await w.fire("push", pushEvent({ v: 1, kind: "stopped", reason: "quiet", pc_name: "Office PC", since,
+    body: "Gym list: no word from Office PC (it may be off or crashed)" }));
+  assert.equal(w.shown[0].options.body, `Gym list: no word from Office PC since ${hhmm} (it may be off or crashed)`);
+  assert.equal(w.shown[1].options.body, `No word from Office PC since ${hhmm} (it may be off or crashed)`);
+  assert.equal(w.shown[0].title, "Office PC went quiet");
 });
 
 test("worker: since that doesn't read as a time, or on another kind, leaves the body as sent", async () => {
@@ -326,7 +326,7 @@ test("worker: since that doesn't read as a time, or on another kind, leaves the 
   await w.fire("push", pushEvent({ ...base, kind: "finished", reason: "quiet", since: "2026-11-01T01:52:00Z", body: "Done as sent" }));
   await w.fire("push", pushEvent({ ...base, kind: "stopped", reason: "quiet", since: 12345 }));
   assert.deepEqual(w.shown.map((n) => n.options.body), ["As sent", "Stopped as sent", "Done as sent",
-    "Gym list: no word from ZBook (it may be off or crashed)"]);
+    "Gym list: no word from Office PC (it may be off or crashed)"]);
 });
 
 test("worker: an unreadable push, or a kind it doesn't know, still shows something but never says needs you", async () => {
@@ -337,19 +337,19 @@ test("worker: an unreadable push, or a kind it doesn't know, still shows somethi
   assert.deepEqual(w.shown.map((n) => [n.title, n.options.body]), [
     ["Let Me Know", "Open Let Me Know to see what's new"],
     ["Let Me Know", "Open Let Me Know to see what's new"],
-    ["News from ZBook", "Gym list: open Let Me Know to see what's new"],
+    ["News from Office PC", "Gym list: open Let Me Know to see what's new"],
   ]);
   assert.ok(w.shown.every((n) => !/needs you/i.test(n.title + n.options.body)));
 });
 
 test("worker: email and IP addresses are masked in what an alert shows, as in the app", async () => {
   const w = loadWorker();
-  await w.fire("push", pushEvent({ ...base, kind: "needs_you", title: "ZBook needs you (jo.bloggs@example.com)",
+  await w.fire("push", pushEvent({ ...base, kind: "needs_you", title: "Office PC needs you (jo.bloggs@example.com)",
     body: "Gym list: the form said ann.lee@mail.co.uk is in use, from 192.168.1.20 and fe80:0:0:0:1:2:3:4",
     task_name: "x@y.com list" }));
   await w.fire("push", pushEvent({ ...base, kind: "finished", task_name: "Mail sam@ex.org" }));
   const [a, b] = w.shown;
-  assert.equal(a.title, "ZBook needs you ([email])");
+  assert.equal(a.title, "Office PC needs you ([email])");
   assert.equal(a.options.body, "Gym list: the form said [email] is in use, from [address] and [address]");
   assert.equal(b.options.body, "Mail [email]: done");
 });
@@ -463,8 +463,8 @@ test("not granted: the open-time check doesn't subscribe or ask the PCs", async 
 
 test("worker: a QueFix alert shows as sent and its tap opens the QueFix list on that PC", async () => {
   const w = loadWorker();
-  const qf = { v: 1, app: "tabgod", kind: "needs_you", pc: "a1b2c3d4e5f60718", pc_name: "ZBook", task: "quefix",
-    task_name: "QueFix", title: "ZBook needs you", body: "QueFix: 7 should be before 3", at: base.at };
+  const qf = { v: 1, app: "tabgod", kind: "needs_you", pc: "a1b2c3d4e5f60718", pc_name: "Office PC", task: "quefix",
+    task_name: "QueFix", title: "Office PC needs you", body: "QueFix: 7 should be before 3", at: base.at };
   await w.fire("push", pushEvent(qf));
   const [n] = w.shown;
   assert.equal(n.options.body, "QueFix: 7 should be before 3");
@@ -475,15 +475,15 @@ test("worker: a QueFix alert shows as sent and its tap opens the QueFix list on 
 
 test("worker: a queue alert reads cleanly on the lock screen, keeps its own place and opens the QueFix list", async () => {
   const w = loadWorker();
-  const one = { v: 1, app: "tabgod", kind: "queue", pc: "a1b2c3d4e5f60718", pc_name: "Mini 1",
-    title: "Profile 10 is near the front", body: "Queue 842 · QueFix on Mini 1", at: base.at };
+  const one = { v: 1, app: "tabgod", kind: "queue", pc: "a1b2c3d4e5f60718", pc_name: "Workshop PC",
+    title: "Profile 10 is near the front", body: "Queue 842 · QueFix on Workshop PC", at: base.at };
   await w.fire("push", pushEvent(one));
   await w.fire("push", pushEvent({ ...one, title: "3 profiles near the front", body: "10: 842 · 7: 93% · 3: 990" }));
-  await w.fire("push", pushEvent({ v: 1, kind: "queue", pc: "a1b2c3d4e5f60718", pc_name: "Mini 1" }));
+  await w.fire("push", pushEvent({ v: 1, kind: "queue", pc: "a1b2c3d4e5f60718", pc_name: "Workshop PC" }));
   const [a, b, c] = w.shown;
-  assert.deepEqual([a.title, a.options.body], ["Profile 10 is near the front", "Queue 842 · QueFix on Mini 1"]);
+  assert.deepEqual([a.title, a.options.body], ["Profile 10 is near the front", "Queue 842 · QueFix on Workshop PC"]);
   assert.deepEqual([b.title, b.options.body], ["3 profiles near the front", "10: 842 · 7: 93% · 3: 990"]);
-  assert.deepEqual([c.title, c.options.body], ["A profile is near the front", "QueFix on Mini 1"]);
+  assert.deepEqual([c.title, c.options.body], ["A profile is near the front", "QueFix on Workshop PC"]);
   for (const n of [a, b, c]) {
     assert.equal(n.options.tag, "tabgod-a1b2c3d4e5f60718-qf-near"); // apart from a QueFix needs-you alert
     assert.equal(n.options.icon, "icons/icon-192.png");

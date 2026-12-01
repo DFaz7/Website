@@ -1,11 +1,19 @@
 """Test PCs for Let Me Know: PROTOCOL.md with fake data, plus the site itself, so the app can be clicked through.
 
-    python letmeknow/dev/mock_pc.py            # site on http://localhost:8765/letmeknow/, PCs on 8791-8798
+    python letmeknow/dev/mock_pc.py            # site on http://localhost:8765/letmeknow/, PCs on 8791-8801
     python letmeknow/dev/mock_pc.py --port 8765 --quiet
 
 Each fake PC prints its pairing code. In the app: Add a PC, Type code instead, address http://localhost:8791 (or
-8792 to 8798) and the code. GET /dev/code on a PC (no Origin header) answers its current code and QR text.
+8792 to 8801) and the code. GET /dev/code on a PC (no Origin header) answers its current code and QR text.
 Nothing is written to disk; pushes are printed, not sent (the alert key is a throwaway made at start).
+
+Test hooks, all without an Origin header so the app itself can't call them (they are for dev/controls.mjs and
+dev/shots.mjs): GET /dev/fill?n=10 (that many other phones paired), /dev/log (every call the PCs got, newest last; ?clear=1 empties it), /dev/reset (every PC back to
+its start: no paired devices, a new code, answering), /dev/legacy?on=1 (answer as a 1.1 PC), /dev/down?on=1,
+/dev/dropPair?on=1 (this PC's pairing gets no answer while /v1/hello does), /dev/quefix?scene=...,
+/dev/hide?task=t1&on=1 (a task disappears from /v1/status), /dev/answer?mode=busy|refused|server (answers
+fail that way; mode= for normal), /dev/swbump?on=1 (the site's sw.js changes, so an open
+app is offered an update)
 """
 from __future__ import annotations
 
@@ -19,13 +27,20 @@ import http.server
 import json
 import os
 import secrets
+import socket
 import threading
 import time
 
 ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 LOCK = threading.Lock()
 QUIET = False
-ANSWER_WORDS = {"skip": "Skipped", "do_it": "SMU is waiting for you at the PC", "retry": "Trying again"}
+ANSWER_WORDS = {"skip": "Skipped", "do_it": "Sign Me Up is waiting for you at the PC", "retry": "Trying again"}
+# What an SMU PC answers when it can't take an answer (/dev/answer?mode=...): status, error, message.
+ANSWER_FAILS = {
+    "busy": (503, "busy", "Sign Me Up is still on it. Look on the PC to see what happened."),
+    "refused": (409, "refused", "That answer doesn't fit what Sign Me Up is asking now."),
+    "server": (500, "server", "Sign Me Up couldn't take the answer. Answer it on the PC."),
+}
 ANSWERED_PAUSE = 30  # s a fake wait stays answered before it asks again
 
 
@@ -50,6 +65,9 @@ def vapid_public_key() -> str:
 
 
 VAPID = vapid_public_key()
+ALL: list["FakePC"] = []  # every fake PC, for /dev/reset
+CALLS: list[dict] = []  # calls the PCs got (GET /dev/log)
+SW_BUMP = False  # /dev/swbump: sw.js is served with one more line, which makes browsers install it as a new version
 LEGACY = False  # --legacy: answer as a 1.1 PC (no alert key, identity or watch in /v1/status, no 409 "key")
 
 
@@ -116,12 +134,17 @@ def quefix_scene(scene: str) -> dict:
 
 class FakePC:
     def __init__(self, name: str, app: str, port: int, tasks: list[dict], busy: bool, down: bool = False,
-                 revoked: bool = False, quefix: str = "", vapid: str | None = None):
+                 revoked: bool = False, quefix: str = "", vapid: str | None = None, mute: bool = False):
         self.name, self.app, self.port, self.busy = name, app, port, busy
         self.vapid = VAPID if vapid is None else vapid  # this PC's alert key; another one shows the key warning
         self.quefix = quefix  # TabGod only: "live" (out of order), "scan" (in order, a manual scan) or "" (none)
         self.down = down  # pairs, then never answers /v1/status: the phone shows "Can't reach"
         self.revoked = revoked  # pairs, then refuses the token: the phone shows "Not paired"
+        self.hidden: set[str] = set()  # task ids left out of /v1/status (/dev/hide)
+        self.answer_mode = ""  # /dev/answer
+        self.mute = mute  # never answers anything (a PC that is off): a refused connection takes seconds on Windows
+        self.drop_pair = False  # /v1/pair gets no answer while /v1/hello does (/dev/dropPair)
+        self.initial = (down, revoked, quefix)
         self.id = hashlib.sha256(name.encode()).hexdigest()[:16]  # one id per PC, shared by SMU and TabGod
         self.tasks = tasks
         self.start = time.time()
@@ -139,6 +162,18 @@ class FakePC:
     def url(self) -> str:
         return f"http://localhost:{self.port}"
 
+    def reset(self) -> None:
+        """Back to the start: nobody paired, a new code, no answers given, as the PC was when the script began."""
+        self.down, self.revoked, self.quefix = self.initial
+        self.drop_pair = False
+        self.answer_mode = ""
+        self.hidden = set()
+        self.start = time.time()
+        self.devices = {}
+        self.code, self.code_until, self.code_tries = new_code(), time.time() + 600, 0
+        self.pair_times, self.last_push, self.was_needed = [], {}, {}
+        self.question, self.answered, self.answered_at = {}, {}, {}
+
     def qr_text(self) -> str:
         return json.dumps({"lmk": 1, "app": self.app, "url": self.url(), "pc": self.id, "name": self.name,
                            "code": self.code}, separators=(",", ":"))
@@ -153,6 +188,8 @@ class FakePC:
         el = time.time() - self.start
         out = []
         for t in self.tasks:
+            if t["id"] in self.hidden:
+                continue
             done, left = t["done"], t["left"]
             running = self.busy and t.get("run", False)
             if running:
@@ -220,7 +257,9 @@ class FakePC:
         out = {k: v for k, v in d.items() if k in ("kind", "step", "page", "what_to_do")}
         if "since_ago" in d:
             out["since"] = now_iso(self.start - d["since_ago"])
-        out["recent"] = [{"at": now_iso(self.start - r["ago"]), "result": r.get("result", "failed"), "reason": r["reason"]}
+        # "at": None is what SMU sends today (PROTOCOL.md says an ISO time)
+        out["recent"] = [{"at": None if "ago" not in r else now_iso(self.start - r["ago"]),
+                          "result": r.get("result", "failed"), "reason": r["reason"]}
                          for r in d.get("recent", [])]
         return out
 
@@ -228,16 +267,19 @@ class FakePC:
         """POST /v1/answer (PROTOCOL.md, Answers): once per question, only while it is open, only its answers."""
         qid, ans = body.get("question"), body.get("answer")
         if not isinstance(qid, str) or not isinstance(ans, str):
-            return 400, {"error": "bad request", "message": "The phone sent something SMU can't read."}
+            return 400, {"error": "bad request", "message": "The phone sent something Sign Me Up can't read."}
+        if self.answer_mode in ANSWER_FAILS:
+            status, error, message = ANSWER_FAILS[self.answer_mode]
+            return status, {"error": error, "message": message}
         if ans not in ANSWER_WORDS:
-            return 422, {"error": "answer", "message": "SMU doesn't know that answer."}
+            return 422, {"error": "answer", "message": "Sign Me Up doesn't know that answer."}
         if qid in self.answered:
             return 409, {"error": "answered", "message": f"That was answered already: {ANSWER_WORDS[self.answered[qid]]}."}
         tid = next((k for k, v in self.question.items() if v == qid), None)
         if tid is None:
-            return 409, {"error": "stale", "message": "That question is over: SMU isn't waiting on it any more."}
+            return 409, {"error": "stale", "message": "That question is over: Sign Me Up isn't waiting on it any more."}
         if ans not in next(t["answers"] for t in self.tasks if t["id"] == tid):
-            return 422, {"error": "answer", "message": "SMU can't do that for this question. Answer it on the PC."}
+            return 422, {"error": "answer", "message": "Sign Me Up can't do that for this question. Answer it on the PC."}
         self.answered[qid] = ans
         self.question.pop(tid)
         self.answered_at[tid] = time.time()
@@ -262,6 +304,29 @@ class FakePC:
                 log(f"[{self.name} {self.app}] push to {d['name']}: {json.dumps(payload)}")
 
 
+def set_legacy(on: bool) -> None:
+    global LEGACY
+    LEGACY = on
+
+
+class Server(http.server.ThreadingHTTPServer):
+    """A longer queue of waiting connections: a page that loads a dozen files at once got "connection refused" from the
+    default queue of 5 on Windows."""
+    request_queue_size = 128
+    daemon_threads = True
+
+
+class Server6(Server):
+    """The same on ::1: Windows tries it first for "localhost", and a refused or silent ::1 cost every new connection
+    seconds on a busy PC."""
+    address_family = socket.AF_INET6
+
+
+def set_sw_bump(on: bool) -> None:
+    global SW_BUMP
+    SW_BUMP = on
+
+
 def make_handler(pc: FakePC, origins: set[str]):
     class H(http.server.BaseHTTPRequestHandler):
         server_version, sys_version = "LMK-mock", ""
@@ -274,6 +339,11 @@ def make_handler(pc: FakePC, origins: set[str]):
             return (o is None or o in origins), (o or "")
 
         def send(self, code: int, data: dict | None = None) -> None:
+            rec = getattr(self, "rec", None)
+            if rec:
+                CALLS.append({**rec, "status": code})
+                del CALLS[:-2000]
+                self.rec = None
             body = b"" if data is None else json.dumps(data).encode()
             self.send_response(code)
             ok, o = self.origin_ok()
@@ -337,6 +407,46 @@ def make_handler(pc: FakePC, origins: set[str]):
                 return self.send(400, {"error": "bad request"})
             path = self.path.split("?")[0]
             with LOCK:
+                self.rec = None
+                if pc.mute and not path.startswith("/dev/"):
+                    self.close_connection = True
+                    return None
+                if path.startswith("/v1/") and self.headers.get("Origin"):
+                    self.rec = {"port": pc.port, "method": method, "path": path, "body": body or None,
+                                "auth": bool(self.headers.get("Authorization"))}
+                if method == "GET" and path == "/dev/log" and not self.headers.get("Origin"):
+                    out = list(CALLS)
+                    if "clear=1" in self.path:
+                        CALLS.clear()
+                    return self.send(200, {"calls": out})
+                if method == "GET" and path == "/dev/reset" and not self.headers.get("Origin"):
+                    CALLS.clear()
+                    for x in ALL:
+                        x.reset()
+                    set_legacy(False)
+                    set_sw_bump(False)
+                    return self.send(200, {"ok": True})
+                if method == "GET" and path == "/dev/hide" and not self.headers.get("Origin"):
+                    tid = self.path.partition("task=")[2].split("&")[0]
+                    (pc.hidden.add if self.path.endswith("on=1") else pc.hidden.discard)(tid)
+                    return self.send(200, {"hidden": sorted(pc.hidden)})
+                if method == "GET" and path == "/dev/fill" and not self.headers.get("Origin"):
+                    for i in range(int(self.path.partition("n=")[2] or 0)):  # other phones already paired
+                        pc.devices[f"d_fill{i}"] = {"name": f"Phone {i}", "hash": secrets.token_hex(32), "push": None,
+                                                    "paired_at": now_iso(), "last_seen": now_iso()}
+                    return self.send(200, {"devices": len(pc.devices)})
+                if method == "GET" and path == "/dev/answer" and not self.headers.get("Origin"):
+                    pc.answer_mode = self.path.partition("mode=")[2]
+                    return self.send(200, {"answer_mode": pc.answer_mode})
+                if method == "GET" and path == "/dev/swbump" and not self.headers.get("Origin"):
+                    set_sw_bump(self.path.endswith("on=1"))
+                    return self.send(200, {"swbump": SW_BUMP})
+                if method == "GET" and path == "/dev/legacy" and not self.headers.get("Origin"):
+                    set_legacy(self.path.endswith("on=1"))
+                    return self.send(200, {"legacy": LEGACY})
+                if method == "GET" and path == "/dev/dropPair" and not self.headers.get("Origin"):
+                    pc.drop_pair = self.path.endswith("on=1")
+                    return self.send(200, {"dropPair": pc.drop_pair})
                 if method == "GET" and path == "/v1/hello":
                     return self.send(200, {"app": pc.app, "protocol": 1, "version": "mock"})
                 if method == "GET" and path == "/dev/code" and not self.headers.get("Origin"):
@@ -350,6 +460,10 @@ def make_handler(pc: FakePC, origins: set[str]):
                     pc.down = self.path.endswith("on=1")
                     return self.send(200, {"down": pc.down})
                 if method == "POST" and path == "/v1/pair":
+                    if pc.drop_pair:  # no answer at all
+                        self.rec = None
+                        self.close_connection = True
+                        return None
                     return self.pair(body)
                 did = self.me()
                 if not did:
@@ -437,14 +551,75 @@ def site_handler(root: str):
             self.send_header("Cache-Control", "no-cache")
             super().end_headers()
 
+        def do_GET(self) -> None:
+            # Only the worker's own file changes (see SW_BUMP).
+            if SW_BUMP and self.path.split("?")[0].endswith("/letmeknow/sw.js"):
+                body = open(os.path.join(self.directory, "letmeknow", "sw.js"), "rb").read() + b"\n// bumped\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/javascript")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            super().do_GET()
+
     return functools.partial(Site, directory=root)
+
+
+LONG_NAME = "Sign Me Up: spring community centre sign-ups and reminder emails, over-60s group"  # 80
+LONG_REASON = ("IWM needs you. The sign-in on the form asks for a code that was sent to a phone number SMU does not "
+               "know, so IWM stopped. Fix it in IWM, then SMU carries on")  # 160
+LONG_WHAT = ("On Front office PC, open Sign Me Up and press I'll do this step, then do the step yourself. When you "
+             "have finished the step, open Sign Me Up again and check that the next person has started before you "
+             "leave the PC")  # about 220
+LONG_FAILS = [
+    {"reason": 'the form needs "Preferred contact method" and this task has no saved answer for it'},
+    {"reason": "number 14 - filled but not submitted: the form was not sent: SMU could not find its send button"},
+    {"reason": "a CAPTCHA was not solved within 15 minutes"},
+    {"reason": "Skipped by you."},
+    {"reason": "the email's link didn't open in It Wasn't Me's browser (the page took too long to load)"},
+]
+SMU_WAITS = [
+    {"id": "k1", "name": "Email check", "done": 5, "failed": 0, "left": 20, "run": True, "per": 90, "gap": 20,
+     "asks": "Is this the form's email?", "answers": ["skip", "do_it"],
+     "detail": {"kind": "email_check", "since_ago": 120,
+                "what_to_do": "On Front office PC, open Sign Me Up and say whether this is the form's email."}},
+    {"id": "k2", "name": "Question box", "done": 8, "failed": 1, "left": 12, "run": True, "per": 70, "gap": 20,
+     "asks": "A question", "answers": ["skip", "do_it"],
+     "detail": {"kind": "question", "since_ago": 45,
+                "what_to_do": "On Front office PC, open Sign Me Up and answer its question."}},
+    {"id": "k3", "name": "Email step", "done": 2, "failed": 0, "left": 30, "run": True, "per": 110, "gap": 20,
+     "asks": "Needs attention", "answers": ["skip", "do_it", "retry"],
+     "detail": {"kind": "attention", "since_ago": 600,
+                "what_to_do": "On Front office PC, open Sign Me Up and press I'll do this step, then do the step yourself.",
+                "recent": [{"reason": "no email arrived for this person"}, {"reason": "Skipped by you."}]}},
+    {"id": "k4", "name": "First watch", "done": 0, "failed": 0, "left": 40, "run": True, "per": None,
+     "asks": "Watching you fill the form",
+     "detail": {"kind": "watching", "since_ago": 30,
+                "what_to_do": "On Front office PC, fill in the form yourself: Sign Me Up is watching."}},
+    {"id": "k5", "name": "My own sign-up", "done": 11, "failed": 0, "left": 5, "run": True, "per": 60, "gap": 20,
+     "asks": "Finish your own sign-up",
+     "detail": {"kind": "finish", "since_ago": 200, "what_to_do": "On Front office PC, finish your own sign-up."}},
+    {"id": "k6", "name": "Club list", "done": 6, "failed": 2, "left": 9, "run": True, "per": 80, "gap": 20,
+     "asks": "IWM needs you. Fix the sign-in in IWM.", "detail": {"kind": "iwm", "since_ago": 400,
+     "what_to_do": "On Front office PC, open It Wasn't Me and read its notice.",
+     "recent": [{"reason": "It Wasn't Me closed unexpectedly."}]}},
+    {"id": "k7", "name": "Own notice", "done": 6, "failed": 2, "left": 9, "run": True, "per": 80, "gap": 20,
+     "asks": "It Wasn't Me hasn't moved on to the next person for 12 min."},
+    {"id": "k8", "name": "Old wording", "done": 3, "failed": 0, "left": 10, "run": True, "per": 80, "gap": 20,
+     "asks": "Needs attention", "answers": ["skip", "do_it"], "detail": {"since_ago": 60}},
+    {"id": "k9", "name": LONG_NAME, "done": 1204, "failed": 137, "left": 2866, "run": True, "per": 95, "gap": 20,
+     "asks": LONG_REASON, "answers": ["skip", "do_it", "retry"],
+     "detail": {"kind": "iwm", "step": "Preferred contact method for the over-60s group", "page": "Step 2 of 4",
+                "since_ago": 3700, "what_to_do": LONG_WHAT, "recent": LONG_FAILS}},
+]
 
 
 def fake_pcs() -> list[FakePC]:
     """Several PCs with both apps, in every state the phone shows: needs you, short and long runs, learning the form,
     idle, can't reach and not paired."""
     return [
-        FakePC("ZBook", "smu", 8791, [
+        FakePC("Office PC", "smu", 8791, [
             {"id": "t1", "name": "Gym list", "done": 12, "failed": 1, "left": 30, "run": True, "per": 95, "gap": 20,
              "asks": "Needs attention", "answers": ["skip", "do_it", "retry"],
              "detail": {"kind": "attention", "step": "Date of birth", "page": "Step 2 of 4", "since_ago": 360,
@@ -455,33 +630,52 @@ def fake_pcs() -> list[FakePC]:
             {"id": "t2", "name": "Newsletter sign-ups", "done": 0, "failed": 0, "left": 18, "per": None},
             {"id": "t3", "name": "Spring offers", "done": 40, "failed": 2, "left": 0, "per": 80, "gap": 15},
         ], busy=True),
-        FakePC("ZBook", "tabgod", 8792, [
+        FakePC("Office PC", "tabgod", 8792, [
             {"id": "g1", "name": "Profiles batch A", "done": 7, "failed": 0, "left": 6, "run": True, "per": 45,
              "gap": 10},
         ], busy=True, quefix="live"),
-        FakePC("Mini 1", "smu", 8793, [
+        FakePC("Workshop PC", "smu", 8793, [
             {"id": "m1", "name": "Club members", "done": 3, "failed": 0, "left": 70, "run": True, "per": 120,
              "gap": 25, "detail": {"recent": [{"ago": 1500, "reason": "The page didn't load in time"}]}},
         ], busy=True),
-        FakePC("Mini 1", "tabgod", 8794, [
+        FakePC("Workshop PC", "tabgod", 8794, [
             {"id": "g2", "name": "Profiles batch B", "done": 20, "failed": 1, "left": 12, "per": 240, "gap": 30},
         ], busy=False, quefix="scan"),
-        FakePC("Mini 2", "smu", 8795, [
+        FakePC("Spare room PC", "smu", 8795, [
             {"id": "n1", "name": "Book club", "done": 0, "failed": 0, "left": 25, "run": True, "per": None},
         ], busy=True),
-        FakePC("Mini 2", "tabgod", 8796, [
+        FakePC("Spare room PC", "tabgod", 8796, [
             {"id": "g3", "name": "Profiles batch C", "done": 4, "failed": 2, "left": 9, "run": True, "per": 200,
              "gap": 30, "asks": "Both AIs couldn't do a step"},
         ], busy=True),
         FakePC("Desktop", "smu", 8797, [
             {"id": "d1", "name": "Winter offers", "done": 1, "failed": 0, "left": 50, "run": True, "per": 90},
         ], busy=True, down=True),
-        FakePC("Laptop 2", "tabgod", 8798, [], busy=False, revoked=True),
+        FakePC("Laptop", "tabgod", 8798, [], busy=False, revoked=True),
+        # AnyPhone, a PC with a very long name and task names (for layout), and a PC with an alert key of its own
+        FakePC("Phone rig", "anyphone", 8799, [
+            {"id": "a1", "name": "SIM batch 4", "done": 9, "failed": 1, "left": 14, "run": True, "per": 70, "gap": 10,
+             "asks": "A SIM needs a PIN"},
+            {"id": "a2", "name": "Texts to send", "done": 30, "failed": 0, "left": 0, "per": 20},
+        ], busy=True),
+        FakePC("Office workstation upstairs", "smu", 8800, [
+            {"id": "x1", "name": "Spring community centre sign-ups and reminder emails for the over-60s group",
+             "done": 1204, "failed": 137, "left": 2866, "run": True, "per": 95, "gap": 20,
+             "asks": "The form asked a question SMU couldn't answer and both AIs gave up on step 3"},
+        ], busy=True),
+        # Every kind of wait SMU can report (its texts: the PC's own what_to_do sentences, the question tables) and the
+        # longest sentences it can send, as the next SMU release words them ("Sign Me Up" in sentences, "SMU" the badge)
+        FakePC("Front office PC", "smu", 8802, SMU_WAITS, busy=True),
+        FakePC("Spare PC", "smu", 8803, [], busy=False, mute=True),  # a PC that is off: pair it, or point the phone at it
+        FakePC("Shed PC", "tabgod", 8801, [
+            {"id": "f1", "name": "Profiles batch F", "done": 3, "failed": 0, "left": 20, "run": True, "per": 60,
+             "gap": 10},
+        ], busy=True, vapid=vapid_public_key()),
     ]
 
 
 def below_normal_priority() -> None:
-    """A test tool stays out of the way of real work on this PC."""
+    """A test tool stays out of the way of real work on this PC (--normal-priority keeps it at normal, for timings)."""
     if os.name == "nt":
         import ctypes
         k = ctypes.windll.kernel32
@@ -490,24 +684,45 @@ def below_normal_priority() -> None:
         os.nice(5)
 
 
+def add_v6(servers: list, a, port: int, handler) -> None:
+    """Also listen on ::1 when the main copy is on 127.0.0.1 and this PC has IPv6 loopback."""
+    if a.host != "127.0.0.1":
+        return
+    try:
+        servers.append(Server6(("::1", port), handler))
+    except OSError:
+        pass
+
+
 def main() -> None:
     global QUIET, LEGACY
-    ap =argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", type=int, default=8765, help="the site's port (0: don't serve the site)")
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--legacy", action="store_true", help="answer as a protocol 1.1 PC (no alert-key fields)")
+    ap.add_argument("--normal-priority", action="store_true", help="don't lower this process's priority")
+    ap.add_argument("--pc-offset", type=int, default=0, help="add this to every PC's port (a second copy beside the first)")
+    ap.add_argument("--host", default="127.0.0.1", help="the loopback address to listen on (a copy beside the first uses 127.0.0.2)")
+    ap.add_argument("--root", help="the folder served as the site (default: this repository)")
     a = ap.parse_args()
     QUIET = a.quiet
     LEGACY = a.legacy
-    below_normal_priority()
+    if not a.normal_priority:
+        below_normal_priority()
     origins = {f"http://localhost:{a.port}", f"http://127.0.0.1:{a.port}"}
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    root = a.root or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     servers = []
     if a.port:
-        servers.append(http.server.ThreadingHTTPServer(("127.0.0.1", a.port), site_handler(root)))
+        servers.append(Server((a.host, a.port), site_handler(root)))
+        add_v6(servers, a, a.port, site_handler(root))
         log(f"site: http://localhost:{a.port}/letmeknow/")
-    for pc in fake_pcs():
-        servers.append(http.server.ThreadingHTTPServer(("127.0.0.1", pc.port), make_handler(pc, origins)))
+    ALL.extend(fake_pcs())
+    for pc in ALL:
+        pc.port += a.pc_offset
+    for pc in ALL:
+        handler = make_handler(pc, origins)
+        servers.append(Server((a.host, pc.port), handler))
+        add_v6(servers, a, pc.port, handler)
         log(f"[{pc.name} {pc.app} :{pc.port}] address {pc.url()}  pairing code {pc.code}")
     for s in servers:
         s.daemon_threads = True

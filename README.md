@@ -42,9 +42,20 @@ published with the rest of the site at `/letmeknow/`. `letmeknow/DESIGN.md` expl
 - Tests: `node --test letmeknow/tests/status.test.mjs letmeknow/tests/push.test.mjs letmeknow/tests/phone.test.mjs letmeknow/tests/quefix.test.mjs letmeknow/tests/nav.test.mjs letmeknow/tests/answer.test.mjs letmeknow/tests/anyphone.test.mjs letmeknow/tests/setup.test.mjs letmeknow/tests/screens.test.mjs`
   (the same as `node --test letmeknow/tests/*.test.mjs`).
 - Try it locally: `python letmeknow/dev/mock_pc.py`, then open `http://localhost:8765/letmeknow/`, choose Add a PC,
-  Type the address and code instead, and use an address and code the script prints. `--legacy` makes the fake PCs
-  answer as protocol 1.1 PCs (no alert-key fields).
-- Screenshots: with the script running, `node letmeknow/dev/screens.mjs <folder>` (headless Edge).
+  Type the address and code instead, and use an address and code the script prints. The fake PCs listen on 8791 to
+  8803 (the last one never answers). `--legacy` makes them answer as protocol 1.1 PCs (no alert-key fields);
+  `--normal-priority` keeps the script at normal priority (for timings).
+- What every control does: with the script running, `node letmeknow/dev/controls.mjs` (headless Edge, about 40
+  minutes) lists every control on every screen and state (`dev/states.mjs`), presses each one and compares what
+  happened (screen, messages, the calls the PCs got, confirm boxes, page errors) with
+  `letmeknow/dev/controls.expected.json`. A control that stops doing what it did, a new control with no entry and an
+  entry with no control all fail. After a change on purpose: `--update`, then read the diff of the table.
+  `--only=<part of a state id>` runs some states, `--sizes=393,820,1440` more sizes, `--inventory` only lists.
+- Photos of every state at 375, 393, 430, 820, 1180 and 1440 px, dark and light, with a list of what is wrong on each
+  (sideways scroll, controls under 44 px, clipped text): `node letmeknow/dev/shots.mjs --out=<folder>`.
+- Speed of the first drawing of the list (11 apps on 8 PCs, median and spread of N runs at normal and slowed CPU):
+  `node letmeknow/dev/perf.mjs`, see its first lines for the second copy of the mock it needs.
+- Older screenshot script: `node letmeknow/dev/screens.mjs <folder>` (headless Edge).
 - Releasing a change: raise `VERSION` in both `letmeknow/sw.js` and `letmeknow/app.js`, so installed copies offer
   the update.
 - After pushing that to `main`, run
