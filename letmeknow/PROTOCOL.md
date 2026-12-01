@@ -6,8 +6,8 @@ the pairing answer, `vapid_public_key` (and a 409 `key` answer) on `PUT /v1/devi
 push, the private-network preflight header, and two reserved endpoints (`/v1/identity/*`, not served yet).
 Version 1.3 lets the owner's apps add each other (see The owner's apps): the phone's id (`phone` on `POST /v1/pair`
 and `PUT /v1/devices/me`), `"network":1` in `/v1/hello`, own pairing (`"own": true`), `GET /v1/network`,
-`POST /v1/network/forget`, a removal that reaches every app on the owner's PCs, and one alert key shared by the
-owner's PCs (`/v1/network/key`, `/v1/network/key/pem`).
+`POST /v1/network/forget`, a removal that reaches every app on the PCs of one Tailscale account, and one alert key
+shared by those PCs (`/v1/network/key`, `/v1/network/key/pem`).
 Every addition is optional, so `/v1/hello` and `/v1/status` still say `"protocol":1`: a PC that sends none of it
 works as before (no question: no answer buttons; no key fields: the phone keeps the key it got at pairing; no
 `network`: the phone pairs that app by code only). Existing endpoints, fields, error words, ports and names do not
@@ -138,7 +138,7 @@ Removes that device: token and push subscription gone at once. Any paired device
 is removed from the iPhone too). Answer `{"ok":true}`; unknown id 404. The PC's own Settings lists the same devices
 with a Remove button each.
 - (1.3) A device with a phone id removed by `DELETE /v1/devices/<id>` or the PC's own Settings Remove button is
-  removed on every app of the owner's PCs too (see Spreading a removal). `DELETE /v1/devices/me` (the phone hiding
+  removed on every app of the PCs on the same Tailscale account too (see Spreading a removal). `DELETE /v1/devices/me` (the phone hiding
   this one app) does not spread and does not add to the forgotten list.
 
 ### `POST /v1/devices/me/test`
@@ -275,7 +275,7 @@ Tailscale login header) still pairs one app per code, as before. Removing a phon
 another phone) removes it from every app on every own PC; hiding one app on the phone hides only that one.
 
 Through `tailscale serve`, a request carries `Tailscale-User-Login: <login>`, both from the same PC and from another
-of the owner's PCs, and `Host` is the serving PC's MagicDNS name with the port (`df6.tail9a10e5.ts.net:8499`).
+PC on the same account, and `Host` is the serving PC's MagicDNS name with the port (`office-pc.tail1234.ts.net:8499`).
 `X-Forwarded-For` is the caller's tailnet IP.
 
 ### The own-device check (one rule, every app)
@@ -303,8 +303,8 @@ device record as `phone`. It tells the owner's apps which devices are one phone,
 Needs the device's Bearer token (401 `{"error":"token"}` as usual) AND the own-device check (403 `{"error":"own"}`
 when the token is fine but the request is not own). Answer 200:
 ```json
-{"apps":[{"app":"smu","url":"https://df6.tail9a10e5.ts.net","host":"df6"},
-         {"app":"tabgod","url":"https://df7.tail9a10e5.ts.net:8443","host":"df7"}]}
+{"apps":[{"app":"smu","url":"https://office-pc.tail1234.ts.net","host":"office-pc"},
+         {"app":"tabgod","url":"https://workshop-pc.tail1234.ts.net:8443","host":"workshop-pc"}]}
 ```
 - Hosts: from `tailscale status --json`, `Self` plus every `Peer` whose `UserID` equals `Self.UserID`, whose `Online`
   is true (Self counts as online) and whose `OS` is `windows` (any case). At most 16. Name: `DNSName` without the
@@ -362,8 +362,8 @@ themselves. Managed PCs never give out or take a key, and nothing here changes t
 - A PC whose key file is missing adopts the winner straight away instead of making one. A key file that exists but
   can't be read (busy, online-only) is never overwritten: the sync skips this round and tries again later.
 - One log line per adoption ("alert key now shared with <host>"), never the PEM.
-- The phone follows the key (see Phone side). This, not `/v1/identity/*`, is how 1.3 brings the owner's PCs onto
-  one key.
+- The phone follows the key (see Phone side). This, not `/v1/identity/*`, is how 1.3 brings the PCs of one account
+  onto one key.
 
 ## Push
 
@@ -454,7 +454,8 @@ PCs when notifications are blocked. `DELETE /v1/devices/me` on Remove.
 - Each listed app that is not stored (`app` and lower-case `url` against the stored entries) and not hidden is
   paired with `POST /v1/pair {"own":true,"device_name":<the phone's name>,"phone":<phoneId>}` and kept exactly as a
   code pairing. A 403 `own` (or 409 `full`) leaves that address alone for 1 hour. At most 20 pairings per sync, one at
-  a time. After adds: one short notice ("Added 3 apps from your PCs: TabGod on DF7, SMU on DF6 and AnyPhone on DF6.")
+  a time. After adds: one short notice ("Added 3 apps from your PCs: TabGod on Workshop PC, SMU on Office PC and AnyPhone on
+  Office PC.")
   and the same alert sync as after a code pairing.
 - An entry that gets a 401 is never paired again by itself (this is how a removed phone stays removed); it shows
   "Pair again" as before.

@@ -61,6 +61,11 @@ test("the public docs use neutral examples, no private PC names or user folders"
     const s = read(f);
     for (const bad of [/ZBook/i, /\bMini [12]\b/, /C:\\Users\\/, /the owner's PCs/]) assert.ok(!bad.test(s), `${f}: ${bad}`);
   }
+  // Tailnet names in the docs, the network code and its tests are the neutral examples only
+  for (const f of ["../PROTOCOL.md", "../DESIGN.md", "../lib/network.mjs", "./network.test.mjs"]) {
+    const s = read(f);
+    for (const bad of [/\btail(?!1234\.|0000ff\.|1\.)[0-9a-z]+\.ts\.net/i, /\bDF\d\b/i]) assert.ok(!bad.test(s), `${f}: ${bad}`);
+  }
 });
 
 test("wide screens: two columns from 760 px, packed by the shorter column; three lines for a long task from 430 px", () => {

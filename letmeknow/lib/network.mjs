@@ -161,7 +161,7 @@ export async function syncNetwork({ pcs, hidden = [], skip = {}, now = Date.now(
   return { patches, skip: next, added };
 }
 
-// The one short notice after a sync added apps: "Added 3 apps from your PCs: TabGod on DF7, SMU on DF6 and ...".
+// The one short notice after a sync added apps: "Added 3 apps from your PCs: TabGod on Workshop PC, SMU on ...".
 export function addedText(added) {
   const names = (added || []).map((a) => `${APP_NAMES[a.app] || "An app"} on ${a.name || a.host}`);
   if (!names.length) return "";
