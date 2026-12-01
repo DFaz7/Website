@@ -106,7 +106,8 @@ async function loadNames() {
     }
   }
 }
-const MASK = (body) => JSON.stringify(body, (k, v) => (k === "code" ? "<code>" : k === "question" ? "<question>" : k === "vapid_public_key" ? "<alert key>" : v));
+const MASK = (body) => JSON.stringify(body, (k, v) => (k === "code" ? "<code>" : k === "question" ? "<question>" : k === "vapid_public_key" ? "<alert key>"
+  : k === "phone" ? "<phone id>" : v));
 async function calls() {
   const all = (await mock(8791, "/dev/log")).calls;
   const status = all.filter((c) => c.method === "GET" && c.path === "/v1/status").length;
