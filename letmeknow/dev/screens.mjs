@@ -17,6 +17,9 @@ try {
 const EDGE = process.env.EDGE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 // The site's address; LMK_SITE when mock_pc.py runs with another --port.
 const SITE = process.env.LMK_SITE || "http://localhost:8765/letmeknow/";
+// LMK_HOSTIP: the loopback address of a mock started with --host (another app may hold a port on 127.0.0.1); the
+// browser maps localhost to it, so the app's addresses stay http://localhost:<port>.
+const HOST = process.env.LMK_HOSTIP || "localhost";
 const PCS = [8791, 8792, 8793, 8794, 8795, 8796, 8797, 8798];
 const PORT = 9333;
 const out = process.argv[2] || "lmk_shots";
@@ -27,7 +30,8 @@ const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleW
 const IPAD_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 const edge = spawn(EDGE, ["--headless=new", "--disable-gpu", "--hide-scrollbars", `--remote-debugging-port=${PORT}`,
-  `--user-data-dir=${profile}`, "--no-first-run", "about:blank"], { stdio: "ignore" });
+  `--user-data-dir=${profile}`, "--no-first-run",
+  ...(process.env.LMK_HOSTIP ? [`--host-resolver-rules=MAP localhost ${process.env.LMK_HOSTIP}`] : []), "about:blank"], { stdio: "ignore" });
 
 let ws, id = 0;
 const waiting = new Map();
@@ -95,7 +99,7 @@ async function view(name, w, h, ua, theme, script = "", full = false) {
 const QF_PC = 8792; // Office PC's TabGod
 const QF_LOOKS = (process.env.LMK_QF || "in-order-60,out-1,out-many,near,unsure,bars,one,cap,long-names,manual-old,live,stale,off").split(",");
 const QF_SIZES = { "375": [375, 812], "320": [320, 568], "430": [430, 932] };
-const devGet = async (port, path) => (await fetch(`http://localhost:${port}${path}`)).json();
+const devGet = async (port, path) => (await fetch(`http://${HOST}:${port}${path}`)).json();
 const zbookRow = `[...document.querySelectorAll("#list .pc")].find((c) => c.querySelector(".pc-name").textContent === "Office PC")
   ?.querySelector(".quefix-row")`;
 // One QueFix photo: the theme is set before the one page load (the site is already open), then `steps` runs.
@@ -178,7 +182,7 @@ try {
 
   // Pair the test PCs through the app's own typed-code form.
   for (const port of PCS) {
-    const { code } = await (await fetch(`http://localhost:${port}/dev/code`)).json();
+    const { code } = await (await fetch(`http://${HOST}:${port}/dev/code`)).json();
     const msg = await evaluate(`(async () => {
       document.getElementById("open-add").click();
       await new Promise((r) => setTimeout(r, 400));
