@@ -1,6 +1,7 @@
 // Let Me Know: the status of SMU, TabGod and AnyPhone on each paired PC, and alerts when one needs you.
 import * as api from "./lib/api.mjs";
 import * as nav from "./lib/nav.mjs";
+import * as network from "./lib/network.mjs";
 import * as push from "./lib/push.mjs";
 import * as setup from "./lib/setup.mjs";
 import * as store from "./lib/store.mjs";
@@ -14,7 +15,7 @@ import {
   reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.4.1";
+export const VERSION = "2.5.0";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -22,6 +23,7 @@ const $ = (id) => document.getElementById(id);
 let state = store.load();
 if (!state.deviceName) state.deviceName = guessDeviceName(navigator.userAgent, navigator.maxTouchPoints || 0);
 if (state.theme !== "light") state.theme = "dark";
+if (!network.validPhoneId(state.phoneId)) state.phoneId = network.makePhoneId(); // made once, kept (init saves it)
 const live = new Map(); // pc key -> { status, fetchedAt, okAt, error, fresh }
 let pollTimer = 0;
 let scanner = null;
@@ -798,6 +800,7 @@ function authed(fn) {
 const pcApi = {
   status: authed(api.status), setMe: authed(api.setMe), devices: authed(api.devices),
   removeDevice: authed(api.removeDevice), testPush: authed(api.testPush), answer: authed(api.answer),
+  network: authed(api.network),
 };
 
 async function fetchPc(pc) {
@@ -912,6 +915,76 @@ function stopPolling() {
   pollTimer = 0;
 }
 
+// ---------- The owner's other apps (1.3) ----------
+
+// After one pairing, every Let Me Know app on the owner's PCs adds itself (lib/network.mjs): right after a pairing,
+// on open, and every 10 minutes while open. One sync at a time; one asked for meanwhile runs once more after it.
+let netRun = null;
+let netAgain = false;
+function netSync() {
+  if (netRun) {
+    netAgain = true;
+    return netRun;
+  }
+  netRun = (async () => {
+    do {
+      netAgain = false;
+      await netRound();
+    } while (netAgain);
+  })().finally(() => {
+    netRun = null;
+  });
+  return netRun;
+}
+
+async function netRound() {
+  if (!state.pcs.length) return;
+  const r = await network.syncNetwork({
+    pcs: state.pcs, hidden: state.hidden, skip: state.ownSkip, now: Date.now(),
+    network: pcApi.network,
+    // A PC that had this device's id on its forgotten list (a lost phone paired before 1.3) removes it and answers
+    // 401: shown at once as any refused token is (Pair again), and never paired again by itself.
+    setPhone: (pc) => pcApi.setMe(pc, { phone: state.phoneId }).catch((e) => {
+      if (e && e.kind === "token") {
+        live.set(pc.key, { ...(live.get(pc.key) || {}), error: "token" });
+        render();
+      }
+      throw e;
+    }),
+    pairOwn: (url) => api.pairOwn(url, state.deviceName, state.phoneId),
+    // Kept exactly as a code pairing is, one by one, so the list fills in as they come.
+    stored: async (it, reply) => {
+      const pc = { ...network.pairedEntry({ app: it.app, url: it.url, pc: "", name: "" }, reply), via: "own", phoneSent: true };
+      state = store.upsertPc(state, pc);
+      persist();
+      render();
+    },
+    current: () => ({ pcs: state.pcs, hidden: state.hidden }),
+  });
+  for (const [key, patch] of r.patches) state = store.updatePc(state, key, patch);
+  state = { ...state, ownSkip: r.skip };
+  persist();
+  if (!r.added.length) return;
+  netNote(network.addedText(r.added));
+  if (!$("settings").hidden) renderPcList();
+  if (!pollTimer && !document.hidden) startPolling();
+  else refresh();
+  syncAlerts({ again: true });
+}
+
+// The one short notice after apps were added: on the list for a while, then gone by itself.
+const NET_NOTE_MS = 15_000;
+let netNoteTimer = 0;
+function netNote(text) {
+  const n = $("net-note");
+  n.textContent = text;
+  n.hidden = !text;
+  clearTimeout(netNoteTimer);
+  netNoteTimer = setTimeout(() => {
+    n.hidden = true;
+  }, NET_NOTE_MS);
+}
+
 // Pull to refresh: drag down from the top of the list; the spinner follows the finger.
 function setupPull() {
   const pull = $("pull");
@@ -994,6 +1067,12 @@ async function registration() {
   return Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(reg), 8000))]);
 }
 
+// Alerts are off only because the alert key moved since this device last subscribed (push.needsTurningOnAgain), or a
+// PC's new key changed this device's alert key and subscribing again outside a tap didn't work.
+function turnOnAgain() {
+  return alertsNow === "off" && (!!keyChangedOn || push.needsTurningOnAgain({ st: alertsNow, subKey: state.subKey, pcs: state.pcs }));
+}
+
 function needsResync() {
   if (!knownEndpoint) return false;
   const key = push.alertKey(state.pcs);
@@ -1010,9 +1089,12 @@ function syncAlerts({ again = false, check = false, fromTap = false } = {}) {
     syncing = (async () => {
       const reg = supported === "ok" ? await registration() : null;
       const r = await push.keepAlertsOn({ permission: permission(), reg, pcs: state.pcs, setMe: pcApi.setMe,
-        devices: check ? pcApi.devices : null });
+        devices: check ? pcApi.devices : null, subKey: state.subKey });
       for (const [key, patch] of r.patches) state = store.updatePc(state, key, patch);
-      if (r.patches.length) persist();
+      // The key the subscription is made with now (1.3): when the PCs' key moves, the subscription follows it.
+      const keyMoved = !!r.sub && !r.error && !!r.key && !push.keysEqual(state.subKey, r.key);
+      if (keyMoved) state = { ...state, subKey: r.key };
+      if (r.patches.length || keyMoved) persist();
       alertError = fromTap || !r.error ? r.error : alertError;
       if (r.sub && !r.error) keyChangedOn = "";
       lastSync = Date.now();
@@ -1106,13 +1188,20 @@ function alertStep(st) {
     box.append(el("p", "alert-note", "Alerts only work in the Home Screen app. It keeps its own list of PCs, apart from Safari's."));
     return box;
   }
+  const failed = "Alerts didn't turn on. Try again. If it keeps failing, remove the app from the Home Screen, add it again and pair once more.";
+  if (st === "off" && turnOnAgain()) {
+    // Alerts were on, and the alert key moved: one line and a button that subscribes again inside the tap.
+    box.classList.add("again");
+    title.textContent = "Alerts need turning on again";
+    const b = button("Turn on", "btn small", () => turnOnAlerts(b));
+    head.append(b);
+    if (alertError) box.append(el("p", "alert-error", failed));
+    return box;
+  }
   if (st === "off") {
     title.textContent = "Turn on alerts";
-    box.append(el("p", "alert-text", keyChangedOn ? `The alert key on ${keyChangedOn} changed. Tap Turn on alerts.`
-      : "Get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run."));
-    if (alertError) {
-      box.append(el("p", "alert-error", "Alerts didn't turn on. Try again. If it keeps failing, remove the app from the Home Screen, add it again and pair once more."));
-    }
+    box.append(el("p", "alert-text", "Get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run."));
+    if (alertError) box.append(el("p", "alert-error", failed));
     const b = button("Turn on alerts", "btn wide big", () => turnOnAlerts(b));
     box.append(b);
     return box;
@@ -1261,16 +1350,15 @@ async function doPair(p, start) {
   message("");
   pairBusy(true);
   try {
-    const r = await api.pair(p.url, p.code, state.deviceName);
+    const r = await api.pair(p.url, p.code, state.deviceName, state.phoneId);
     if (!r || typeof r.token !== "string" || !r.token) throw new api.ApiError("http", 200);
-    const app = APP_NAMES[r.app] ? r.app : p.app || appFromUrl(p.url);
-    const vapid = typeof r.vapid_public_key === "string" ? r.vapid_public_key : "";
-    const pc = {
-      app, url: p.url, pc: (r.pc && r.pc.id) || p.pc || "", name: (r.pc && r.pc.name) || p.name || "",
-      token: r.token, deviceId: r.device_id || "", vapid, pushEndpoint: "", pairedAt: Date.now(), rotatedAt: Date.now(),
-    };
-    state = store.upsertPc(state, pc);
+    // phoneSent: an app before 1.3 drops the id, so it is sent once more when the app shows it speaks 1.3 (netRound).
+    const pc = { ...network.pairedEntry(p, r), via: "code", phoneSent: false };
+    const app = pc.app;
+    // A pairing by code brings back an app hidden on this device.
+    state = { ...store.upsertPc(state, pc), hidden: network.unhide(state.hidden, pc.app, pc.url) };
     persist();
+    netSync();
     pairBusy(false);
     const name = pc.name || "the PC";
     const otherKey = push.otherKeyPcs(state.pcs).some((x) => x.key === pcKeyOf(pc));
@@ -1378,7 +1466,10 @@ function renderAlertSettings() {
   if (alertsNow === "on") test.hidden = false;
   if (alertsNow === "nopc") note = "Pair SMU, TabGod or AnyPhone first: alerts turn on as you pair.";
   if (alertsNow === "nokey") note = noKeyText(state.pcs);
-  if (alertsNow === "off" && keyChangedOn) note = `The alert key on ${keyChangedOn} changed. Tap Turn on alerts.`;
+  if (turnOnAgain()) {
+    st.textContent = "Alerts need turning on again";
+    note = `The alert key on ${keyChangedOn || "your PCs"} changed. Tap Turn on.`;
+  }
   if (alertsNow === "install") note = "In Safari tap Share, then Add to Home Screen, and open Let Me Know from there.";
   if (alertsNow === "blocked") note = ios() ? "Turn them on in Settings, Notifications, Let Me Know." : "Allow notifications for this site in the browser's settings.";
   foot.textContent = note;
@@ -1402,7 +1493,15 @@ function noKeyText(pcs) {
   return [...by].map(([n, apps]) => `${n} can't send alerts yet. Update ${setup.nameList(apps)} on it.`).join(" ");
 }
 
+// "Hidden apps (N)" with Show again, while any app removed on this device is kept off it.
+function renderHidden() {
+  const n = state.hidden.length;
+  $("hidden-apps").hidden = !n;
+  $("hidden-count").textContent = `Hidden apps (${n})`;
+}
+
 function renderPcList() {
+  renderHidden();
   const box = $("pc-list");
   box.replaceChildren();
   if (!state.pcs.length) {
@@ -1490,7 +1589,8 @@ async function removePc(pc) {
   } catch (e) {
     told = e.kind === "token";
   }
-  state = store.removePc(state, pc.key);
+  // Hidden too: the other apps on the owner's PCs don't add it back by itself (Settings, Show again).
+  state = { ...store.removePc(state, pc.key), hidden: network.hide(state.hidden, pc.app, pc.url) };
   live.delete(pc.key);
   persist();
   persistLast();
@@ -1513,6 +1613,12 @@ function setupSettings() {
   $("open-settings").addEventListener("click", () => openSettings());
   $("open-add").addEventListener("click", openAdd);
   $("push-btn").addEventListener("click", (e) => turnOnAlerts(e.currentTarget));
+  $("unhide-btn").addEventListener("click", () => {
+    state = { ...state, hidden: [] };
+    persist();
+    renderHidden();
+    netSync(); // they come back with this sync
+  });
   $("test-btn").addEventListener("click", async () => {
     const b = $("test-btn");
     b.disabled = true;
@@ -1598,6 +1704,7 @@ function onOpen() {
   // Every open: permission may have changed in Settings, the subscription may have gone or moved, or a PC may have
   // dropped it. Subscribing here happens only where permission is already granted.
   syncAlerts({ check: true });
+  netSync();
 }
 
 function init() {
@@ -1630,6 +1737,9 @@ function init() {
   // flash a "Turn on alerts" step that goes away a moment later.
   if (!(supported === "ok" && permission() === "granted")) refreshAlerts(null, null);
   setInterval(tick, 1000);
+  setInterval(() => {
+    if (!document.hidden) netSync();
+  }, network.SYNC_MS);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) stopPolling();
     else onOpen();
