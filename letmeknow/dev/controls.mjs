@@ -126,7 +126,7 @@ async function settle(d) {
     same = n === last ? same + 1 : 0;
     last = n;
     if (same >= 3 && Date.now() - t0 > 700) break;
-    await sleep(120);
+    await sleep(220);
   }
   await d.settled();
 }

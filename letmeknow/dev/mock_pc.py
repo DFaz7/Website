@@ -27,6 +27,7 @@ import http.server
 import json
 import os
 import secrets
+import socket
 import threading
 import time
 
@@ -313,6 +314,12 @@ class Server(http.server.ThreadingHTTPServer):
     default queue of 5 on Windows."""
     request_queue_size = 128
     daemon_threads = True
+
+
+class Server6(Server):
+    """The same on ::1: Windows tries it first for "localhost", and a refused or silent ::1 cost every new connection
+    seconds on a busy PC."""
+    address_family = socket.AF_INET6
 
 
 def set_sw_bump(on: bool) -> None:
@@ -677,6 +684,16 @@ def below_normal_priority() -> None:
         os.nice(5)
 
 
+def add_v6(servers: list, a, port: int, handler) -> None:
+    """Also listen on ::1 when the main copy is on 127.0.0.1 and this PC has IPv6 loopback."""
+    if a.host != "127.0.0.1":
+        return
+    try:
+        servers.append(Server6(("::1", port), handler))
+    except OSError:
+        pass
+
+
 def main() -> None:
     global QUIET, LEGACY
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -697,12 +714,15 @@ def main() -> None:
     servers = []
     if a.port:
         servers.append(Server((a.host, a.port), site_handler(root)))
+        add_v6(servers, a, a.port, site_handler(root))
         log(f"site: http://localhost:{a.port}/letmeknow/")
     ALL.extend(fake_pcs())
     for pc in ALL:
         pc.port += a.pc_offset
     for pc in ALL:
-        servers.append(Server((a.host, pc.port), make_handler(pc, origins)))
+        handler = make_handler(pc, origins)
+        servers.append(Server((a.host, pc.port), handler))
+        add_v6(servers, a, pc.port, handler)
         log(f"[{pc.name} {pc.app} :{pc.port}] address {pc.url()}  pairing code {pc.code}")
     for s in servers:
         s.daemon_threads = True

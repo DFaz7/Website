@@ -16,7 +16,14 @@ const LIST_READY = `(() => { const s = document.getElementById("summary"); const
 const DETAIL_SHOWN = `!document.getElementById("detail").hidden && !!document.querySelector("#detail-body .card")`;
 
 export async function mock(port, path) {
-  return (await fetch(`http://${HOST}:${port}${path}`)).json();
+  // A busy PC with thousands of sockets in TIME_WAIT can leave a connection hanging: each try is cut after 8 s.
+  for (let i = 0; ; i++) {
+    try {
+      return await (await fetch(`http://${HOST}:${port}${path}`, { signal: AbortSignal.timeout(8000) })).json();
+    } catch (e) {
+      if (i >= 3) throw e;
+    }
+  }
 }
 
 // Pairs this test phone with a mock PC straight through its API and returns the entry the app keeps for it.
