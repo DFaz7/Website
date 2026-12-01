@@ -90,16 +90,24 @@ export function startInTap({ N, reg, key }) {
   return { asked, subscribed };
 }
 
+// Whether a subscription fits `key`: the browser's own word when it gives one, else the key this device kept as the
+// one it last subscribed with (`madeWith`). With neither, it is taken to fit.
+export function subFits(sub, key, madeWith = "") {
+  const m = subKeyMatches(sub, key);
+  if (m !== null) return m;
+  return !madeWith || keysEqual(madeWith, key);
+}
+
 // The subscription for `key`: the current one when it fits, else a new one (an old one made with another key is
 // dropped first: one registration holds one subscription, bound to one key). Throws when subscribe() fails.
-export async function ensureSubscription(reg, key) {
+export async function ensureSubscription(reg, key, madeWith = "") {
   let sub = null;
   try {
     sub = await reg.pushManager.getSubscription();
   } catch {
     sub = null;
   }
-  if (sub && subKeyMatches(sub, key) !== false) return { sub, fresh: false };
+  if (sub && subFits(sub, key, madeWith)) return { sub, fresh: false };
   if (sub) {
     try {
       await sub.unsubscribe();
@@ -172,22 +180,33 @@ export async function forgotten(pcs, endpoint, devices) {
 // Keeps alerts on without asking: with permission granted, makes sure the subscription is there and fits the key,
 // and every PC has it (with `devices`, also those that dropped it: see forgotten). Nothing here subscribes unless
 // permission is already granted. With permission denied, PCs that had it are told to stop. Otherwise nothing is done.
-// { sub, patches, failed, rekeyed, error }: error is "subscribe" when the browser refused a new subscription.
-export async function keepAlertsOn({ permission, reg, pcs, setMe, devices = null }) {
+// { sub, key, patches, failed, rekeyed, error }: error is "subscribe" when the browser refused a new subscription;
+// key is the alert key used. `subKey`: the key this device last subscribed with (1.3: when the PCs' shared key moves,
+// a browser that doesn't say which key its subscription has is subscribed again with the new one all the same).
+export async function keepAlertsOn({ permission, reg, pcs, setMe, devices = null, subKey = "" }) {
   const key = alertKey(pcs);
-  const none = { sub: null, patches: [], failed: [], rekeyed: [], error: "" };
+  const none = { sub: null, key, patches: [], failed: [], rekeyed: [], error: "" };
   if (!reg || !key) return none;
   if (permission === "denied") return { ...none, ...(await syncPcs(pcs, null, key, setMe)) };
   if (permission !== "granted") return none;
   let sub;
   try {
-    ({ sub } = await ensureSubscription(reg, key));
+    ({ sub } = await ensureSubscription(reg, key, subKey));
   } catch {
     return { ...none, error: "subscribe" };
   }
   const lost = await forgotten(pcs, sub.endpoint, devices);
   const known = lost.length ? pcs.map((p) => (lost.includes(p.key) ? { ...p, pushEndpoint: "" } : p)) : pcs;
-  return { sub, ...(await syncPcs(known, sub, key, setMe)), error: "" };
+  return { sub, key, ...(await syncPcs(known, sub, key, setMe)), error: "" };
+}
+
+// (1.3) Alerts were on, the alert key has moved since (the owner's PCs agreed on one key, PROTOCOL.md 1.3), and the
+// browser wouldn't subscribe again outside a tap (iPhone): the phone says "Alerts need turning on again" with a Turn
+// on button, which subscribes inside the tap. st: alertsState; subKey: the key this device last subscribed with.
+export function needsTurningOnAgain({ st, subKey, pcs }) {
+  if (st !== "off" || !subKey) return false;
+  const key = alertKey(pcs);
+  return !!key && !keysEqual(subKey, key);
 }
 
 // What the alerts card says: "on" | "off" | "blocked" | "install" | "old" | "none" | "nopc" | "nokey".

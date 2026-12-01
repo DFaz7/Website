@@ -1,17 +1,26 @@
 // What this device remembers, in localStorage on the site's origin (an installed Home Screen app has its own copy).
 // { v: 1, deviceName, theme: "dark" | "light", pcs: [{ key, app, url, pc, name, token, deviceId, vapid, pushEndpoint,
-//   pairedAt, rotatedAt, oldToken, rotateTriedAt }] }  (oldToken: kept until the new token has worked, lib/tokens.mjs)
+//   pairedAt, rotatedAt, oldToken, rotateTriedAt, via, phoneSent, netOffUntil }], phoneId, hidden: ["<app>|<url>"],
+//   ownSkip: { "<app>|<url>": until }, subKey }  (oldToken: kept until the new token has worked, lib/tokens.mjs;
+//   phoneId, hidden, ownSkip, via, phoneSent, netOffUntil: lib/network.mjs; subKey: the alert key the push
+//   subscription was made with, lib/push.mjs)
 
 const KEY = "lmk.v1";
 
 function blank() {
-  return { v: 1, deviceName: "", theme: "dark", pcs: [] };
+  return { v: 1, deviceName: "", theme: "dark", pcs: [], phoneId: "", hidden: [], ownSkip: {}, subKey: "" };
 }
 
 export function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || "null");
-    if (s && s.v === 1 && Array.isArray(s.pcs)) return { ...blank(), ...s };
+    if (s && s.v === 1 && Array.isArray(s.pcs)) {
+      const out = { ...blank(), ...s };
+      if (!Array.isArray(out.hidden)) out.hidden = [];
+      if (!out.ownSkip || typeof out.ownSkip !== "object" || Array.isArray(out.ownSkip)) out.ownSkip = {};
+      if (typeof out.subKey !== "string") out.subKey = "";
+      return out;
+    }
   } catch {
     // unreadable or blocked storage: start empty
   }

@@ -169,7 +169,8 @@ test("store: one entry per PC and app", () => {
   assert.equal(s.pcs.find((p) => p.key === "smu:a1").token, "4");
   s = store.removePc(s, "smu:a1");
   assert.deepEqual(s.pcs.map((p) => p.key), ["tabgod:a1"]);
-  assert.deepEqual(store.load(), { v: 1, deviceName: "", theme: "dark", pcs: [] }); // no localStorage here: empty, no throw
+  // no localStorage here: empty, no throw
+  assert.deepEqual(store.load(), { v: 1, deviceName: "", theme: "dark", pcs: [], phoneId: "", hidden: [], ownSkip: {}, subKey: "" });
 });
 
 test("app and service worker carry the same version, and the worker caches every lib file", () => {
