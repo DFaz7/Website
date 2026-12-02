@@ -2366,6 +2366,94 @@
    "calls": [],
    "status": 0
   },
+  "alerts-turn-on-again | (gesture) pull down to refresh | pull down": {
+   "views": "home",
+   "steps": "",
+   "title": "Let Me Know",
+   "msgs": [
+    "Alerts need turning on again"
+   ],
+   "calls": [],
+   "status": 3
+  },
+  "alerts-turn-on-again | button#open-add: Add a PC | click": {
+   "views": "add",
+   "steps": "scan-step",
+   "title": "Add a PC",
+   "msgs": [
+    "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
+   ],
+   "calls": [],
+   "status": 0
+  },
+  "alerts-turn-on-again | button#open-settings: Settings | click": {
+   "views": "settings",
+   "steps": "",
+   "title": "Settings",
+   "msgs": [
+    "Alerts need turning on again",
+    "Turn on",
+    "The alert key on your PCs changed. Tap Turn on.",
+    "SMU localhost:# Devices Remove"
+   ],
+   "calls": [],
+   "status": 0,
+   "fields": {
+    "device-name": "iPhone"
+   }
+  },
+  "alerts-turn-on-again | button: Add a PC | click": {
+   "views": "add",
+   "steps": "scan-step",
+   "title": "Add a PC",
+   "msgs": [
+    "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
+   ],
+   "calls": [],
+   "status": 0
+  },
+  "alerts-turn-on-again | button: Turn on | click": {
+   "views": "home",
+   "steps": "",
+   "title": "Let Me Know",
+   "msgs": [
+    "Alerts need turning on again",
+    "Alerts didn't turn on. Try again. If it keeps failing, remove the app from the Home Screen, add it again and pair once more."
+   ],
+   "calls": [],
+   "status": 0,
+   "appears": [
+    "# PC · updated # s ago",
+    "Alerts didn't turn on. Try again. If it keeps failing, remove the app from the Home Screen, add it again and pair once more."
+   ],
+   "gone": [
+    "# PC · updated just now"
+   ]
+  },
+  "alerts-turn-on-again | row: SMU on Office PC, Gym list, needs you: Needs attention. Show details in Office PC | Enter": {
+   "views": "detail",
+   "steps": "",
+   "title": "Office PC / Gym list",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
+  "alerts-turn-on-again | row: SMU on Office PC, Gym list, needs you: Needs attention. Show details in Office PC | Space": {
+   "views": "detail",
+   "steps": "",
+   "title": "Office PC / Gym list",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
+  "alerts-turn-on-again | row: SMU on Office PC, Gym list, needs you: Needs attention. Show details in Office PC | click": {
+   "views": "detail",
+   "steps": "",
+   "title": "Office PC / Gym list",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "confirm-code-refused | (browser) Back | browser back": {
    "views": "home",
    "steps": "",
@@ -2392,7 +2480,7 @@
     "That PC answers, but the code didn't work: it was used already, or it's over # minutes old. On the PC, open Pair a phone again for a new one."
    ],
    "calls": [
-    "POST Workshop PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\"} -> 403"
+    "POST Workshop PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\",\"phone\":\"<phone id>\"} -> 403"
    ],
    "status": 0
   },
@@ -2444,7 +2532,11 @@
     "Alerts are on. Workshop PC will let you know when it needs you."
    ],
    "calls": [
-    "POST Workshop PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\"} -> 200",
+    "GET Office PC /v1/network -> 403",
+    "GET Office PC /v1/network -> 403",
+    "GET Workshop PC /v1/network -> 403",
+    "POST Workshop PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\",\"phone\":\"<phone id>\"} -> 200",
+    "PUT Workshop PC /v1/devices/me {\"phone\":\"<phone id>\"} -> 200",
     "PUT Workshop PC /v1/devices/me {\"push\":{\"endpoint\":\"https://push.example.invalid/fake-endpoint\",\"expirationTime\":null,\"keys\":{\"p256dh\":\"BFAKE\",\"auth\":\"FAKE\"}},\"vapid_public_key\":\"<alert key>\"} -> 200"
    ],
    "status": 3
@@ -2494,7 +2586,11 @@
     "Alerts are on. Workshop PC will let you know when it needs you."
    ],
    "calls": [
-    "POST Workshop PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\"} -> 200",
+    "GET Office PC /v1/network -> 403",
+    "GET Office PC /v1/network -> 403",
+    "GET Workshop PC /v1/network -> 403",
+    "POST Workshop PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\",\"phone\":\"<phone id>\"} -> 200",
+    "PUT Workshop PC /v1/devices/me {\"phone\":\"<phone id>\"} -> 200",
     "PUT Workshop PC /v1/devices/me {\"push\":{\"endpoint\":\"https://push.example.invalid/fake-endpoint\",\"expirationTime\":null,\"keys\":{\"p256dh\":\"BFAKE\",\"auth\":\"FAKE\"}},\"vapid_public_key\":\"<alert key>\"} -> 200"
    ],
    "status": 3
@@ -5616,7 +5712,7 @@
     "That PC already has # devices. Remove one in its Settings first."
    ],
    "calls": [
-    "POST Spare room PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\"} -> 409"
+    "POST Spare room PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\",\"phone\":\"<phone id>\"} -> 409"
    ],
    "status": 0
   },
@@ -6244,7 +6340,7 @@
     "Too many tries. Wait a minute, then try again."
    ],
    "calls": [
-    "POST Workshop PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\"} -> 429"
+    "POST Workshop PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\",\"phone\":\"<phone id>\"} -> 429"
    ],
    "status": 0
   },
@@ -6349,7 +6445,7 @@
     "That PC answers, but the code didn't work: it was used already, or it's over # minutes old. On the PC, open Pair a phone again for a new one."
    ],
    "calls": [
-    "POST Workshop PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\"} -> 403"
+    "POST Workshop PC /v1/pair {\"code\":\"<code>\",\"device_name\":\"iPhone\",\"phone\":\"<phone id>\"} -> 403"
    ],
    "status": 0
   },
@@ -7010,6 +7106,11 @@
     "DELETE Office PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Office PC (SMU)? This device stops showing it and getting its alerts."
    ]
@@ -7050,6 +7151,11 @@
     "DELETE Office PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Office PC (TabGod)? This device stops showing it and getting its alerts."
    ]
@@ -7090,6 +7196,11 @@
     "DELETE Workshop PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Workshop PC (SMU)? This device stops showing it and getting its alerts."
    ]
@@ -7130,6 +7241,11 @@
     "DELETE Workshop PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Workshop PC (TabGod)? This device stops showing it and getting its alerts."
    ]
@@ -7170,6 +7286,11 @@
     "DELETE Spare room PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Spare room PC (SMU)? This device stops showing it and getting its alerts."
    ]
@@ -7210,6 +7331,11 @@
     "DELETE Spare room PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Spare room PC (TabGod)? This device stops showing it and getting its alerts."
    ]
@@ -7250,6 +7376,11 @@
     "DELETE Desktop /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Desktop"
    ],
@@ -7293,6 +7424,11 @@
     "DELETE Laptop /v1/devices/me -> 401"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Laptop"
    ],
@@ -7335,6 +7471,11 @@
     "DELETE Phone rig /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Phone rig",
     "AnyPhone"
@@ -7379,6 +7520,11 @@
     "DELETE Office workstation upstairs /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Office workstation upstairs"
    ],
@@ -7421,6 +7567,11 @@
     "DELETE Shed PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Shed PC",
     "Different alert key: no alerts here"
@@ -7886,6 +8037,11 @@
     "DELETE Office PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Office PC (SMU)? This device stops showing it and getting its alerts."
    ]
@@ -7928,6 +8084,11 @@
     "DELETE Office PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Office PC (TabGod)? This device stops showing it and getting its alerts."
    ]
@@ -7970,6 +8131,11 @@
     "DELETE Workshop PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Workshop PC (SMU)? This device stops showing it and getting its alerts."
    ]
@@ -8012,6 +8178,11 @@
     "DELETE Workshop PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Workshop PC (TabGod)? This device stops showing it and getting its alerts."
    ]
@@ -8054,6 +8225,11 @@
     "DELETE Spare room PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Spare room PC (SMU)? This device stops showing it and getting its alerts."
    ]
@@ -8096,6 +8272,11 @@
     "DELETE Spare room PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "dialogs": [
     "confirm: Remove Spare room PC (TabGod)? This device stops showing it and getting its alerts."
    ]
@@ -8138,6 +8319,11 @@
     "DELETE Desktop /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Desktop"
    ],
@@ -8183,6 +8369,11 @@
     "DELETE Laptop /v1/devices/me -> 401"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Laptop"
    ],
@@ -8227,6 +8418,11 @@
     "DELETE Phone rig /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Phone rig",
     "AnyPhone"
@@ -8273,6 +8469,11 @@
     "DELETE Office workstation upstairs /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Office workstation upstairs"
    ],
@@ -8316,6 +8517,11 @@
     "DELETE Shed PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Shed PC uses a different alert key from your other PCs, so its alerts can't reach this device. A device gets alerts from one alert key only: alerts from your other PCs reach it. Shed PC's status still",
     "Shed PC",
@@ -8753,6 +8959,11 @@
     "DELETE Office PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "iPhone (this one)",
     "Gets alerts"
@@ -8800,6 +9011,11 @@
     "DELETE Office PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "iPhone (this one)",
     "Gets alerts"
@@ -8847,6 +9063,11 @@
     "DELETE Workshop PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "iPhone (this one)",
     "Gets alerts"
@@ -8894,6 +9115,11 @@
     "DELETE Workshop PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "iPhone (this one)",
     "Gets alerts"
@@ -8941,6 +9167,11 @@
     "DELETE Spare room PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "iPhone (this one)",
     "Gets alerts"
@@ -8988,6 +9219,11 @@
     "DELETE Spare room PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "iPhone (this one)",
     "Gets alerts"
@@ -9035,6 +9271,11 @@
     "DELETE Desktop /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Desktop",
     "iPhone (this one)",
@@ -9083,6 +9324,11 @@
     "DELETE Laptop /v1/devices/me -> 401"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "iPhone (this one)",
     "Gets alerts",
@@ -9130,6 +9376,11 @@
     "DELETE Phone rig /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "iPhone (this one)",
     "Gets alerts",
@@ -9179,6 +9430,11 @@
     "DELETE Office workstation upstairs /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "iPhone (this one)",
     "Gets alerts",
@@ -9225,6 +9481,11 @@
     "DELETE Shed PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Shed PC uses a different alert key from your other PCs, so its alerts can't reach this device. A device gets alerts from one alert key only: alerts from your other PCs reach it. Shed PC's status still",
     "iPhone (this one)",
@@ -9370,6 +9631,212 @@
     "device-name": "Renamed phone"
    }
   },
+  "settings-hidden-apps | (browser) Back | browser back": {
+   "views": "home",
+   "steps": "",
+   "title": "Let Me Know",
+   "msgs": [],
+   "calls": [],
+   "status": 0,
+   "fields": {}
+  },
+  "settings-hidden-apps | (key) Escape | key Escape": {
+   "views": "home",
+   "steps": "",
+   "title": "Let Me Know",
+   "msgs": [],
+   "calls": [],
+   "status": 0,
+   "fields": {}
+  },
+  "settings-hidden-apps | button#test-btn: Send | click": {
+   "views": "settings",
+   "steps": "",
+   "title": "Settings",
+   "msgs": [
+    "Alerts are on",
+    "Sent",
+    "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.",
+    "SMU localhost:# Devices Remove"
+   ],
+   "calls": [
+    "POST Office PC /v1/devices/me/test -> 200"
+   ],
+   "status": 0,
+   "appears": [
+    "Sent"
+   ],
+   "gone": [
+    "Send"
+   ]
+  },
+  "settings-hidden-apps | button#unhide-btn: Show again | click": {
+   "views": "settings",
+   "steps": "",
+   "title": "Settings",
+   "msgs": [
+    "Alerts are on",
+    "Send",
+    "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.",
+    "SMU localhost:# Devices Remove"
+   ],
+   "calls": [
+    "GET Office PC /v1/network -> 403"
+   ],
+   "status": 0,
+   "gone": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ]
+  },
+  "settings-hidden-apps | button: Devices @localhost:8791 | click": {
+   "views": "settings",
+   "steps": "",
+   "title": "Settings",
+   "msgs": [
+    "Alerts are on",
+    "Send",
+    "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.",
+    "SMU localhost:# Devices Remove",
+    "iPhone (this one) Gets alerts"
+   ],
+   "calls": [
+    "GET Office PC /v1/devices -> 200"
+   ],
+   "status": 0,
+   "appears": [
+    "iPhone (this one)",
+    "Gets alerts"
+   ]
+  },
+  "settings-hidden-apps | button: Remove @localhost:8791 | click": {
+   "views": "settings",
+   "steps": "",
+   "title": "Settings",
+   "msgs": [
+    "Alerts are off",
+    "Pair SMU, TabGod or AnyPhone first: alerts turn on as you pair."
+   ],
+   "calls": [
+    "DELETE Office PC /v1/devices/me -> 200"
+   ],
+   "status": 0,
+   "appears": [
+    "Alerts are off",
+    "Pair SMU, TabGod or AnyPhone first: alerts turn on as you pair.",
+    "No PCs paired yet."
+   ],
+   "gone": [
+    "Alerts are on",
+    "Send a test alert",
+    "Send",
+    "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.",
+    "Office PC",
+    "SMU",
+    "localhost:#",
+    "Devices",
+    "Remove"
+   ],
+   "dialogs": [
+    "confirm: Remove Office PC (SMU)? This device stops showing it and getting its alerts."
+   ]
+  },
+  "settings-hidden-apps | button: Remove @localhost:8791 | click (confirm cancelled)": {
+   "views": "settings",
+   "steps": "",
+   "title": "Settings",
+   "msgs": [
+    "Alerts are on",
+    "Send",
+    "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.",
+    "SMU localhost:# Devices Remove"
+   ],
+   "calls": [],
+   "status": 0,
+   "dialogs": [
+    "confirm: Remove Office PC (SMU)? This device stops showing it and getting its alerts."
+   ]
+  },
+  "settings-hidden-apps | button[data-add]: Add a PC | click": {
+   "views": "add",
+   "steps": "scan-step",
+   "title": "Add a PC",
+   "msgs": [
+    "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
+   ],
+   "calls": [],
+   "status": 0,
+   "fields": {}
+  },
+  "settings-hidden-apps | button[data-close]: Done | click": {
+   "views": "home",
+   "steps": "",
+   "title": "Let Me Know",
+   "msgs": [],
+   "calls": [],
+   "status": 0,
+   "fields": {}
+  },
+  "settings-hidden-apps | button[theme=dark]: Dark | click": {
+   "views": "settings",
+   "steps": "",
+   "title": "Settings",
+   "msgs": [
+    "Alerts are on",
+    "Send",
+    "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.",
+    "SMU localhost:# Devices Remove"
+   ],
+   "calls": [],
+   "status": 0
+  },
+  "settings-hidden-apps | button[theme=light]: Light | click": {
+   "views": "settings",
+   "steps": "",
+   "title": "Settings",
+   "msgs": [
+    "Alerts are on",
+    "Send",
+    "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.",
+    "SMU localhost:# Devices Remove"
+   ],
+   "calls": [],
+   "status": 0,
+   "theme": "light",
+   "pressed": "Dark=false Light=true"
+  },
+  "settings-hidden-apps | field#device-name: Name | clear": {
+   "views": "settings",
+   "steps": "",
+   "title": "Settings",
+   "msgs": [
+    "Alerts are on",
+    "Send",
+    "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.",
+    "SMU localhost:# Devices Remove"
+   ],
+   "calls": [],
+   "status": 0
+  },
+  "settings-hidden-apps | field#device-name: Name | type": {
+   "views": "settings",
+   "steps": "",
+   "title": "Settings",
+   "msgs": [
+    "Alerts are on",
+    "Send",
+    "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.",
+    "SMU localhost:# Devices Remove"
+   ],
+   "calls": [
+    "PUT Office PC /v1/devices/me {\"name\":\"Renamed phone\"} -> 200"
+   ],
+   "status": 0,
+   "fields": {
+    "device-name": "Renamed phone"
+   }
+  },
   "settings-legacy-pcs | (browser) Back | browser back": {
    "views": "home",
    "steps": "",
@@ -9463,6 +9930,11 @@
     "DELETE Office PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Office PC"
    ],
@@ -9500,6 +9972,11 @@
     "DELETE Workshop PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Workshop PC"
    ],
@@ -9818,7 +10295,10 @@
    ],
    "status": 0,
    "appears": [
-    "Shed PC uses a different alert key from Workshop PC, so its alerts can't reach this device. A device gets alerts from one alert key only: alerts from Workshop PC reach it. Shed PC's status still shows"
+    "Shed PC uses a different alert key from Workshop PC, so its alerts can't reach this device. A device gets alerts from one alert key only: alerts from Workshop PC reach it. Shed PC's status still shows",
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
    ],
    "gone": [
     "Shed PC uses a different alert key from Office PC and Workshop PC, so its alerts can't reach this device. A device gets alerts from one alert key only: alerts from Office PC and Workshop PC reach it. ",
@@ -9863,7 +10343,10 @@
    ],
    "status": 0,
    "appears": [
-    "Shed PC uses a different alert key from Office PC, so its alerts can't reach this device. A device gets alerts from one alert key only: alerts from Office PC reach it. Shed PC's status still shows her"
+    "Shed PC uses a different alert key from Office PC, so its alerts can't reach this device. A device gets alerts from one alert key only: alerts from Office PC reach it. Shed PC's status still shows her",
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
    ],
    "gone": [
     "Shed PC uses a different alert key from Office PC and Workshop PC, so its alerts can't reach this device. A device gets alerts from one alert key only: alerts from Office PC and Workshop PC reach it. ",
@@ -9905,6 +10388,11 @@
     "DELETE Shed PC /v1/devices/me -> 200"
    ],
    "status": 0,
+   "appears": [
+    "Hidden apps (#)",
+    "Show again",
+    "Apps you removed here. Your PCs don't add them back by themselves until you tap Show again."
+   ],
    "gone": [
     "Shed PC uses a different alert key from Office PC and Workshop PC, so its alerts can't reach this device. A device gets alerts from one alert key only: alerts from Office PC and Workshop PC reach it. ",
     "Shed PC",
