@@ -3,7 +3,8 @@
 //   pairedAt, rotatedAt, oldToken, rotateTriedAt, via, phoneSent, netOffUntil }], phoneId, hidden: ["<app>|<url>"],
 //   ownSkip: { "<app>|<url>": until }, subKey }  (oldToken: kept until the new token has worked, lib/tokens.mjs;
 //   phoneId, hidden, ownSkip, via, phoneSent, netOffUntil: lib/network.mjs; subKey: the alert key the push
-//   subscription was made with, lib/push.mjs)
+//   subscription was made with, lib/push.mjs). Kept apart: the last answers (lmk.v1.last) and the cleared warnings
+//   (lmk.v1.cleared).
 
 const KEY = "lmk.v1";
 
@@ -73,6 +74,31 @@ export function loadLast() {
 export function saveLast(last) {
   try {
     localStorage.setItem(LAST, JSON.stringify(last));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Warnings the owner cleared on this device: an app that stopped answering mid-run, known by its last answer's time
+// (lib/status.mjs dropped). { [pc key]: okAt }
+const CLEARED = "lmk.v1.cleared";
+
+export function loadCleared() {
+  try {
+    const s = JSON.parse(localStorage.getItem(CLEARED) || "null");
+    if (s && typeof s === "object" && !Array.isArray(s)) {
+      return Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v === "number" && Number.isFinite(v)));
+    }
+  } catch {
+    // unreadable or blocked storage: nothing cleared
+  }
+  return {};
+}
+
+export function saveCleared(cleared) {
+  try {
+    localStorage.setItem(CLEARED, JSON.stringify(cleared));
     return true;
   } catch {
     return false;

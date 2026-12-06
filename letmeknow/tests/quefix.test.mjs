@@ -78,14 +78,18 @@ test("the profile number stands out, and out-of-order rows are found by number o
   assert.deepEqual(q.rows.map((r) => outOfOrderRow(q, r)), [true, true, false, true]);
 });
 
-test("the QueFix line belongs to that PC's TabGod, and stays (greyed) while the PC can't be reached", () => {
+test("the QueFix line belongs to that PC's TabGod, stays (greyed) when it stops mid-run, and goes when simply offline", () => {
   const entry = (key, app, extra = {}) => ({ key, app, pcId: "zb", device: "Office PC", fetchedAt: NOW, okAt: NOW,
     error: "", status: normalizeStatus({ app, device: { name: "Office PC" }, tasks: [], quefix: QF }), ...extra });
   const [g] = buildGroups([entry("smu:zb", "smu"), entry("tabgod:zb", "tabgod")], NOW);
   assert.deepEqual(g.apps.map((a) => [a.app, !!a.quefix]), [["smu", false], ["tabgod", true]]);
   const [off] = buildGroups([entry("tabgod:zb", "tabgod", { error: "offline" })], NOW);
   assert.equal(off.apps[0].state, "offline");
-  assert.equal(off.apps[0].quefix.windows, 24);
+  assert.equal(off.apps[0].quefix, null);
+  const midRun = normalizeStatus({ app: "tabgod", device: { name: "Office PC", active: true }, tasks: [], quefix: QF });
+  const [drop] = buildGroups([entry("tabgod:zb", "tabgod", { error: "offline", status: midRun })], NOW);
+  assert.equal(drop.apps[0].state, "dropped");
+  assert.equal(drop.apps[0].quefix.windows, 24);
   const [none] = buildGroups([entry("tabgod:zb", "tabgod", { status: normalizeStatus({ app: "tabgod", tasks: [] }) })], NOW);
   assert.equal(none.apps[0].quefix, null);
 });

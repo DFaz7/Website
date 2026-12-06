@@ -270,60 +270,88 @@ export function reachText(device, okAt, now) {
 
 const APP_ORDER = (app) => (APPS.includes(app) ? APPS.indexOf(app) : APPS.length);
 
+// A run was going in an app's last answer: a running task, one waiting for the owner, or the PC saying a run is on.
+export function midRun(status) {
+  return !!status && (status.device.active === true || status.tasks.some((t) => t.running || t.needsYou));
+}
+
+// A PC or app that doesn't answer is normal (off, asleep, on another network). It is a warning only when it stopped
+// answering in the middle of a run, and the owner hasn't cleared that drop on this device. `cleared` is
+// { [app key]: okAt }: a drop is known by its last answer, so the same drop stays cleared and a new one shows again.
+export function dropped(e, cleared = {}) {
+  return e.error === "offline" && !!e.okAt && midRun(e.status) && cleared[e.key] !== e.okAt;
+}
+
+// The cleared drops still worth keeping: a removed app's entry goes, and so does one whose app has answered since.
+export function keepCleared(cleared, entries) {
+  const out = {};
+  for (const e of entries) if (cleared[e.key] != null && cleared[e.key] === e.okAt) out[e.key] = cleared[e.key];
+  return out;
+}
+
 // One card per PC: the apps on one PC (SMU, TabGod, AnyPhone) share its id and name, so each card is one machine.
 // entries: [{ key, app, pcId, device, status | null, error, fetchedAt, okAt, fresh }]; `fresh` false means the
-// status is the one kept from before (the PC hasn't answered since the app opened).
-// Each app on a PC: { key, app, state, rows, left, okAt, fresh }, state "ok" | "offline" | "token" | "error" |
-// "connecting"; rows are its tasks that need you or run, needs you first, then least time left, then the ones
-// still learning, by name. A PC that doesn't answer keeps its last known rows, marked stale.
-// Cards: needs you first, then running (least time left first), then a problem, then checking, then idle; ties by
-// name. A card's state: "needs" | "running" | "offline" | "token" | "error" | "connecting" | "idle".
-export function buildGroups(entries, now) {
+// status is the one kept from before (the PC hasn't answered since the app opened). `cleared`: see dropped().
+// Each app on a PC: { key, app, state, rows, left, okAt, fresh }, state "ok" | "dropped" | "offline" | "token" |
+// "error" | "connecting"; rows are its tasks that need you or run, needs you first, then least time left, then the
+// ones still learning, by name. An app that stopped answering mid-run ("dropped") keeps its last known rows, marked
+// stale; one that is simply offline shows none.
+// Cards: needs you first, then stopped mid-run, then running (least time left first), then a problem, then
+// checking, then idle, then offline; ties by name. A card's state: "needs" | "dropped" | "running" | "token" |
+// "error" | "connecting" | "idle" | "offline" (every app on it offline, nothing going). g.drops lists its dropped
+// apps as [key, okAt], for clearing.
+export function buildGroups(entries, now, cleared = {}) {
   const groups = new Map();
   for (const e of entries) {
     const id = e.pcId ? `id:${e.pcId}` : `name:${(e.device || e.key).toLowerCase()}`;
     let g = groups.get(id);
     if (!g) groups.set(id, (g = { id, name: e.device, apps: [] }));
-    const state = e.error === "token" ? "token" : e.error === "offline" ? "offline" : e.error ? "error"
-      : e.status ? (e.fresh === false ? "connecting" : "ok") : "connecting";
-    const tasks = e.status ? e.status.tasks : [];
+    const state = e.error === "token" ? "token" : e.error === "offline" ? (dropped(e, cleared) ? "dropped" : "offline")
+      : e.error ? "error" : e.status ? (e.fresh === false ? "connecting" : "ok") : "connecting";
+    const tasks = e.status && state !== "offline" ? e.status.tasks : [];
     const rows = tasks.filter((t) => t.needsYou || t.running).map((t) => {
       const secs = t.running && t.learned !== false ? secondsLeft(t, now, e.fetchedAt) : null;
       return { id: `${e.key}/${t.id}`, pcKey: e.key, app: e.app, device: e.device, task: t, secs, fetchedAt: e.fetchedAt,
         stale: state !== "ok", rank: t.needsYou ? 0 : secs != null ? 1 : 2 };
     });
     rows.sort((a, b) => a.rank - b.rank || (a.rank === 1 ? a.secs - b.secs : 0) || byName(a.task.name, b.task.name));
-    const left = e.status ? tasks.reduce((n, t) => n + (t.left || 0), 0) : null;
+    const left = e.status ? e.status.tasks.reduce((n, t) => n + (t.left || 0), 0) : null;
     g.apps.push({ key: e.key, app: e.app, state, rows, left, okAt: e.okAt || 0, fresh: e.fresh !== false,
-      quefix: (e.status && e.status.quefix) || null });
+      quefix: (state !== "offline" && e.status && e.status.quefix) || null });
   }
   const out = [];
   for (const g of groups.values()) {
     g.apps.sort((a, b) => APP_ORDER(a.app) - APP_ORDER(b.app) || byName(a.key, b.key));
-    const rows = g.apps.flatMap((a) => a.rows);
+    // A dropped app's rows are what it last said, not what it does now: they don't make the card need you or run.
+    const rows = g.apps.filter((a) => a.state !== "dropped").flatMap((a) => a.rows);
     g.needs = rows.filter((r) => r.task.needsYou).length;
     g.running = rows.filter((r) => r.task.running).length;
     const timed = rows.filter((r) => r.secs != null).map((r) => r.secs);
     g.minSecs = timed.length ? Math.min(...timed) : null;
+    g.drops = g.apps.filter((a) => a.state === "dropped").map((a) => [a.key, a.okAt]);
     const states = g.apps.map((a) => a.state);
-    const problem = ["token", "offline", "error"].find((s) => states.includes(s));
-    g.state = g.needs ? "needs" : g.running && states.includes("ok") ? "running" : problem || (states.includes("connecting") ? "connecting" : "idle");
+    const problem = ["token", "error"].find((s) => states.includes(s));
+    g.state = g.needs ? "needs" : g.drops.length ? "dropped" : g.running && states.includes("ok") ? "running"
+      : problem || (states.includes("connecting") ? "connecting" : states.every((s) => s === "offline") ? "offline" : "idle");
     out.push(g);
   }
-  const rank = { needs: 0, running: 1, token: 2, offline: 3, error: 4, connecting: 5, idle: 6 };
+  const rank = { needs: 0, dropped: 1, running: 2, token: 3, error: 4, connecting: 5, idle: 6, offline: 7 };
   out.sort((a, b) => rank[a.state] - rank[b.state]
     || (a.state === "running" ? (a.minSecs ?? Infinity) - (b.minSecs ?? Infinity) : 0)
     || byName(a.name || "", b.name || ""));
   return out;
 }
 
-export const GROUP_LABELS = { needs: "Needs you", running: "Running", offline: "Can't reach", token: "Not paired",
-  error: "Error", connecting: "Checking…", idle: "Idle" };
+export const GROUP_LABELS = { needs: "Needs you", dropped: "Stopped answering", running: "Running", offline: "Offline",
+  token: "Not paired", error: "Error", connecting: "Checking…", idle: "Idle" };
 
-// The line for an app with nothing to show as a row.
+// The line for an app with nothing to show as a row (and for one that stopped answering mid-run).
 export function appNote(a, device, now) {
-  if (a.state === "offline" || a.state === "error") {
-    return a.state === "error" && a.okAt ? `It answered with an error · last known ${agoText(now - a.okAt)}` : reachText(device, a.okAt, now);
+  const seen = a.okAt ? ` · last seen ${agoText(now - a.okAt)}` : "";
+  if (a.state === "dropped") return `Stopped answering mid-run${seen}`;
+  if (a.state === "offline") return `Offline${seen}`;
+  if (a.state === "error") {
+    return a.okAt ? `It answered with an error · last known ${agoText(now - a.okAt)}` : reachText(device, a.okAt, now);
   }
   if (a.state === "token") return "No longer paired with this device";
   if (a.state === "connecting" && !a.okAt) return "Checking…";

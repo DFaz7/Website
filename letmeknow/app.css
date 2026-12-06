@@ -150,6 +150,19 @@ svg { display: block; }
 .app-note.warn { color: var(--amber); font-weight: 500; }
 .app-hint { margin: -4px 0 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
 .app-hint.warn { color: var(--amber); }
+/* Offline is normal: a quiet line, the reason behind a tap on it */
+.app-why { flex: 1 1 150px; min-width: 0; }
+.app-why summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 44px; margin: -8px 0; list-style: none; cursor: pointer; }
+.app-why summary::-webkit-details-marker { display: none; }
+.app-why .why-more { font-size: 13px; color: var(--accent); }
+.app-why[open] .why-more { display: none; }
+.app-why .app-hint { margin: 4px 0 0; }
+/* A PC that stopped answering mid-run: amber, with a cross to clear it */
+.pc-dropped .pc-icon { background: var(--amber-soft); color: var(--amber); }
+.clear-x { flex: none; margin: -10px -10px -10px -6px; color: var(--muted); }
+.clear-x svg { width: 20px; height: 20px; }
+.drops { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 0 0 var(--gap); padding: 8px 8px 8px 14px; border-radius: 14px; background: var(--amber-soft); color: var(--amber); font-weight: 500; line-height: 1.4; }
+.drops[hidden] { display: none; }
 
 /* A task on a PC: name and time left, progress, counts and finish time, and what it needs */
 .task {

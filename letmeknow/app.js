@@ -10,12 +10,12 @@ import { answerFromParams, answerView, resultOf } from "./lib/answer.mjs";
 import { patchChildren } from "./lib/patch.mjs";
 import { startScan } from "./lib/scan.mjs";
 import {
-  APP_NAMES, GROUP_LABELS, agoText, appFromUrl, appNote, buildGroups, guessDeviceName, needsYouCount, normalizeAddress,
+  APP_NAMES, GROUP_LABELS, agoText, appFromUrl, appNote, buildGroups, guessDeviceName, keepCleared, needsYouCount, normalizeAddress,
   normalizeCode, normalizeStatus, outOfOrderRow, pairText, parsePairing, perPersonText, profileNumber, quefixLine,
   reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.5.0";
+export const VERSION = "2.6.0";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -35,6 +35,9 @@ let rowsById = new Map(); // task row id -> row, for the countdowns between refr
 let otherKeys = new Set(); // PCs whose alert key isn't this device's (their alerts can't reach it)
 let reachWhy = new Map(); // pc key -> why it can't be reached (lib/setup.mjs reachCauses), once /v1/hello has said
 let saidOnce = new Set(); // reasons already said on a card in this drawing of the list
+let cleared = store.loadCleared(); // stopped-mid-run warnings cleared on this device: pc key -> that drop's okAt
+const whyOpen = new Set(); // pc keys whose "Why?" under Offline is open (the list is redrawn every refresh)
+const SETTING_UP_MS = 10 * 60_000; // a PC paired this recently that doesn't answer says why openly, as during setup
 let lastNeeds = 0;
 const platform = setup.platformOf(navigator.userAgent, navigator.maxTouchPoints || 0);
 const wide = matchMedia("(min-width: 760px)"); // two columns of cards (app.css)
@@ -223,23 +226,44 @@ function taskRow(r) {
   return row;
 }
 
+// Offline and nothing going is normal (the PC is off, asleep or on another network): a quiet "Offline" line, and
+// the reason only behind it, for whoever looks. Tapping the line opens it.
+function whyBox(a, note, hint) {
+  const box = el("details", "app-why");
+  box.open = whyOpen.has(a.key);
+  box.addEventListener("toggle", () => {
+    if (box.open) whyOpen.add(a.key);
+    else whyOpen.delete(a.key);
+  });
+  const sum = el("summary", "app-note", note);
+  sum.append(el("span", "why-more", "Why?"));
+  box.append(sum, el("p", "app-hint", hint));
+  return box;
+}
+
+// Just paired: still setting up, so a PC that doesn't answer says why openly, as the Add a PC steps do.
+function settingUp(key, now) {
+  const pc = state.pcs.find((p) => p.key === key);
+  return !!pc && typeof pc.pairedAt === "number" && now - pc.pairedAt < SETTING_UP_MS;
+}
+
 function appSection(g, a, now) {
   const sec = el("div", "app-sec");
   const line = el("div", "app-line");
   line.append(appBadge(a.app));
-  const problem = a.state === "offline" || a.state === "error" || a.state === "token";
-  const why = a.state === "offline" ? reachWhy.get(a.key) : "";
-  // The PC itself answers (its other app, or /v1/hello): it is this app that doesn't, not the PC.
-  const note = why === "app" || why === "slow"
-    ? `${APP_NAMES[a.app] || "The app"} isn't answering · ${a.okAt ? `last known ${agoText(now - a.okAt)}` : "no answer yet"}`
-    : appNote(a, g.name, now);
-  if (!a.rows.length || problem) line.append(el("span", problem ? "app-note warn" : "app-note", note));
+  const problem = a.state === "dropped" || a.state === "error" || a.state === "token";
+  const why = a.state === "dropped" || a.state === "offline" ? reachWhy.get(a.key) : "";
+  const hint = setup.reachHint(why, { device: g.name, app: a.app, here: hereWords() });
+  const note = appNote(a, g.name, now);
+  if (a.state === "offline" && !settingUp(a.key, now)) line.append(whyBox(a, note, hint));
+  else if (!a.rows.length || problem) line.append(el("span", problem ? "app-note warn" : "app-note", note));
   sec.append(line);
-  // What to do about it, in a line under the app: why it can't be reached, once the PCs' /v1/hello has said.
-  // No network or Tailscale off here is the same for every PC: said once, on the first card it applies to.
-  if (a.state === "offline" && !(["network", "tailscale"].includes(why) && saidOnce.has(why))) {
+  // Stopped answering mid-run, or just paired and not answering: why, in a line under the app, once the PCs'
+  // /v1/hello has said. No network or Tailscale off here is the same for every PC: said once, on the first card.
+  const open = a.state === "dropped" || (a.state === "offline" && settingUp(a.key, now));
+  if (open && !(["network", "tailscale"].includes(why) && saidOnce.has(why))) {
     saidOnce.add(why);
-    sec.append(el("p", "app-hint", setup.reachHint(why, { device: g.name, app: a.app, here: hereWords() })));
+    sec.append(el("p", "app-hint", hint));
   }
   if (a.state === "token") sec.append(el("p", "app-hint", `${g.name} answers, but no longer knows this device. On ${g.name}, open ${APP_NAMES[a.app] || "the app"}'s Settings, Pair a phone, then tap Pair again here.`));
   if (otherKeys.has(a.key)) {
@@ -288,7 +312,9 @@ function quefixRow(a, now) {
   return row;
 }
 
-const CHIP = { needs: "red", running: "on", offline: "warn", token: "warn", error: "warn", connecting: "", idle: "" };
+const CHIP = { needs: "red", dropped: "warn", running: "on", offline: "", token: "warn", error: "warn", connecting: "",
+  idle: "" };
+const CROSS = ["M6 6l12 12M18 6L6 18"];
 
 function pcCard(g, now) {
   const card = el("section", `card pc pc-${g.state}`);
@@ -297,15 +323,42 @@ function pcCard(g, now) {
   const icon = el("span", "pc-icon");
   icon.append(svg(PC_GLYPH));
   const name = el("h2", "pc-name", g.name || "PC");
-  // The PC itself answers (/v1/hello, or another app on it): it is reached, its app just isn't answering.
-  const pcAnswers = g.state === "offline" && g.apps.filter((a) => a.state === "offline")
-    .every((a) => ["app", "slow"].includes(reachWhy.get(a.key)));
-  const label = g.state === "needs" && g.needs > 1 ? `${g.needs} need you` : pcAnswers ? "Not answering" : GROUP_LABELS[g.state];
+  const label = g.state === "needs" && g.needs > 1 ? `${g.needs} need you` : GROUP_LABELS[g.state];
   head.append(icon, name, el("span", `pill ${CHIP[g.state]}`.trim(), label));
+  // A PC that stopped answering mid-run: its warning can be cleared here, until it comes back and drops again.
+  if (g.drops.length) {
+    const x = button("", "icon-btn clear-x", () => clearDrops(g.drops));
+    x.dataset.clear = g.id;
+    x.setAttribute("aria-label", `Clear the warning for ${g.name || "this PC"}`);
+    x.append(svg(CROSS));
+    head.append(x);
+  }
   card.setAttribute("aria-label", `${g.name}: ${label}`);
   card.append(head);
   for (const a of g.apps) card.append(appSection(g, a, now));
   return card;
+}
+
+// Clears stopped-mid-run warnings on this device: each is kept as its app's last answer time, so the same drop stays
+// cleared and the next one (after the PC has answered again) shows.
+function clearDrops(drops) {
+  for (const [key, okAt] of drops) cleared[key] = okAt;
+  store.saveCleared(cleared);
+  renderList();
+  $("announce").textContent = drops.length === 1 ? "Warning cleared" : "Warnings cleared";
+}
+
+function clearAllDrops() {
+  clearDrops(buildGroups(entries(), Date.now(), cleared).flatMap((g) => g.drops));
+}
+
+// The cleared warnings whose PC answered since (or was removed) are forgotten, so its next drop shows again.
+function pruneCleared() {
+  const keep = keepCleared(cleared, entries());
+  if (Object.keys(keep).length !== Object.keys(cleared).length) {
+    cleared = keep;
+    store.saveCleared(cleared);
+  }
 }
 
 // The first-run card: Tailscale on the PC and here with the same account, then pair. In an iPhone/iPad Safari tab
@@ -330,15 +383,22 @@ function renderList() {
   rowsById = new Map();
   saidOnce = new Set();
   const now = Date.now();
+  pruneCleared();
   if (!state.pcs.length) {
     list.replaceChildren(emptyState());
     $("home").classList.remove("solo");
     $("summary").hidden = true;
+    $("drops").hidden = true;
     tick();
     return;
   }
   otherKeys = new Set(push.otherKeyPcs(state.pcs).map((p) => p.key));
-  const cards = buildGroups(entries(), now).map((g) => pcCard(g, now));
+  const groups = buildGroups(entries(), now, cleared);
+  // More than one PC stopped answering mid-run: one Clear all above the cards.
+  const warned = groups.filter((g) => g.drops.length).length;
+  $("drops").hidden = warned < 2;
+  $("drops-text").textContent = `${warned} PCs stopped answering`;
+  const cards = groups.map((g) => pcCard(g, now));
   const add = button("Add a PC", "btn ghost wide add-more", openAdd);
   if (wide.matches && cards.length > 1) {
     // Two columns, each card in the shorter one so far: no hole beside a tall card, and the first two cards (the
@@ -1719,6 +1779,7 @@ function init() {
   }
   applyTheme();
   wide.addEventListener("change", renderList);
+  $("drops-clear").addEventListener("click", clearAllDrops);
   setupAdd();
   setupSettings();
   setupPull();

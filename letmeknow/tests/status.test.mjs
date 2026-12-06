@@ -230,17 +230,17 @@ test("one card per PC: SMU and TabGod on one PC share it, SMU first", () => {
   assert.equal(zb.state, "needs");
 });
 
-test("card order: needs you, then running by least time left, then problems, checking, idle; ties by name", () => {
+test("card order: needs you, stopped mid-run, running by least time left, problems, checking, idle, offline; ties by name", () => {
   assert.deepEqual(board().map((g) => `${g.state} ${g.name}`), [
     "needs Bench 2", // needs you, by name ("Bench 2" before "Zeta PC")
     "needs Zeta PC",
+    "dropped Old PC", // stopped answering in the middle of a run
     "running Alpha", // 140 min, tie: by name
     "running Bench 1",
     "running Bench 10", // only learning the form: no time yet
     "token Laptop 2",
-    "offline Desktop",
-    "offline Old PC",
     "connecting Mini 3",
+    "offline Desktop", // simply off: last, and not a problem
   ]);
 });
 
@@ -255,15 +255,16 @@ test("rows in a PC: needs you first, then least time left, then learning by name
   assert.equal(g.minSecs, 5 * 60);
 });
 
-test("nothing silently disappears: every PC/app has its place, problems keep their last known rows", () => {
+test("nothing silently disappears: every PC/app has its place, a mid-run drop keeps its last known rows", () => {
   const b = board();
   assert.equal(b.flatMap((g) => g.apps).length, 12);
   const old = b.find((g) => g.name === "Old PC");
-  assert.equal(old.apps[0].state, "offline");
+  assert.equal(old.apps[0].state, "dropped");
   assert.deepEqual(old.apps[0].rows.map((r) => [r.task.name, r.stale]), [["Stale run", true]]);
-  assert.equal(appNote(old.apps[0], "Old PC", NOW), "Can't reach Old PC · last known 3 min ago");
+  assert.equal(appNote(old.apps[0], "Old PC", NOW), "Stopped answering mid-run · last seen 3 min ago");
   const dt = b.find((g) => g.name === "Desktop");
-  assert.equal(appNote(dt.apps[0], "Desktop", NOW), "Can't reach Desktop · no answer yet");
+  assert.equal(dt.apps[0].state, "offline");
+  assert.equal(appNote(dt.apps[0], "Desktop", NOW), "Offline");
   const l2 = b.find((g) => g.name === "Laptop 2");
   assert.match(appNote(l2.apps[0], "Laptop 2", NOW), /^No longer paired/);
   const m1 = b.find((g) => g.name === "Bench 1");
@@ -291,7 +292,121 @@ test("PCs without an id are told apart by name; a needs-you task that isn't runn
 test("can't reach words and every card label", () => {
   assert.equal(reachText("Zeta PC", NOW - 5 * 60_000, NOW), "Can't reach Zeta PC · last known 5 min ago");
   assert.equal(reachText("", 0, NOW), "Can't reach the PC · no answer yet");
-  for (const s of ["needs", "running", "offline", "token", "error", "connecting", "idle"]) assert.ok(GROUP_LABELS[s], s);
+  for (const s of ["needs", "dropped", "running", "offline", "token", "error", "connecting", "idle"]) assert.ok(GROUP_LABELS[s], s);
+  assert.equal(GROUP_LABELS.offline, "Offline");
+  assert.equal(GROUP_LABELS.dropped, "Stopped answering");
+});
+
+// ---------- Offline is normal; stopping mid-run is a warning the owner can clear ----------
+
+const OK_AT = NOW - 5 * 60_000;
+const off = (key, device, tasks, extra = {}) => entry(key, key.split(":")[0], device, tasks, { error: "offline", okAt: OK_AT, ...extra });
+
+test("offline with nothing going is normal: no warning, no rows, a quiet Offline card last", () => {
+  const [g] = buildGroups([off("smu:o1", "Office PC", [task("t", "Gym list", { left: 0 })])], NOW);
+  assert.equal(g.apps[0].state, "offline");
+  assert.deepEqual(g.apps[0].rows, []);
+  assert.deepEqual(g.drops, []);
+  assert.equal(g.state, "offline");
+  assert.equal(appNote(g.apps[0], "Office PC", NOW), "Offline · last seen 5 min ago");
+  // never answered: just "Offline"
+  assert.equal(appNote(buildGroups([off("smu:o1", "Office PC", [], { status: null, okAt: 0 })], NOW)[0].apps[0], "Office PC", NOW), "Offline");
+  // one app offline beside one that answers: the card is that app's own state, not a problem
+  const [mixed] = buildGroups([off("smu:o1", "Office PC", []), entry("tabgod:o1", "tabgod", "Office PC", [task("g", "Profiles", { left: 3 })])], NOW);
+  assert.equal(mixed.state, "idle");
+  assert.equal(mixed.apps[0].state, "offline");
+  // its last QueFix list isn't kept on show either
+  const qf = normalizeStatus({ app: "tabgod", device: { name: "Office PC" }, tasks: [],
+    quefix: { live: false, windows: 1, rows: [{ rank: 1, name: "1" }] } });
+  assert.equal(buildGroups([off("tabgod:o1", "Office PC", [], { status: qf })], NOW)[0].apps[0].quefix, null);
+});
+
+test("stopping mid-run shows a warning: a running task, one waiting for you, or a run the PC said was on", () => {
+  const [g] = buildGroups([off("smu:o1", "Office PC", [running("t", "Gym list", 20)])], NOW);
+  assert.equal(g.apps[0].state, "dropped");
+  assert.equal(g.state, "dropped");
+  assert.deepEqual(g.drops, [["smu:o1", OK_AT]]);
+  assert.deepEqual(g.apps[0].rows.map((r) => [r.task.name, r.stale]), [["Gym list", true]]);
+  // its last rows don't make the card "needs you" or "running"
+  assert.equal(g.needs, 0);
+  assert.equal(g.running, 0);
+  const waits = buildGroups([off("smu:o1", "Office PC", [task("t", "Gym", { needs_you: true, needs_you_reason: "A question" })])], NOW)[0];
+  assert.equal(waits.state, "dropped");
+  const active = normalizeStatus({ app: "smu", device: { name: "Office PC", active: true }, tasks: [] });
+  assert.equal(buildGroups([off("smu:o1", "Office PC", [], { status: active })], NOW)[0].state, "dropped");
+  // a PC that answers is never a drop, and one that never answered has no run to drop
+  assert.equal(buildGroups([entry("smu:o1", "smu", "Office PC", [running("t", "Gym", 20)])], NOW)[0].state, "running");
+  assert.equal(S.dropped({ key: "smu:o1", error: "offline", okAt: 0, status: active }), false);
+  // a refused token or an error answer is not a drop either
+  assert.equal(buildGroups([off("smu:o1", "Office PC", [running("t", "Gym", 20)], { error: "token" })], NOW)[0].state, "token");
+});
+
+test("clearing a drop hides it; it stays cleared until the PC answers and drops again", () => {
+  const e = off("smu:o1", "Office PC", [running("t", "Gym list", 20)]);
+  const cleared = { "smu:o1": OK_AT };
+  const [g] = buildGroups([e], NOW, cleared);
+  assert.equal(g.apps[0].state, "offline");
+  assert.equal(g.state, "offline");
+  assert.deepEqual(g.drops, []);
+  assert.deepEqual(g.apps[0].rows, []);
+  // still off, same drop: the clearing is kept
+  assert.deepEqual(S.keepCleared(cleared, [e]), cleared);
+  // the PC answered again: the clearing is forgotten
+  const back = entry("smu:o1", "smu", "Office PC", [running("t", "Gym list", 20)], { okAt: NOW });
+  assert.deepEqual(S.keepCleared(cleared, [back]), {});
+  // ...and a new mid-run drop (a later last answer) shows the warning again, even with the old clearing kept
+  const again = off("smu:o1", "Office PC", [running("t", "Gym list", 10)], { okAt: NOW - 60_000 });
+  assert.equal(buildGroups([again], NOW, cleared)[0].state, "dropped");
+  // a removed app's clearing goes too
+  assert.deepEqual(S.keepCleared(cleared, []), {});
+});
+
+test("clear all: every dropped app on every card, as [key, okAt]", () => {
+  const b = buildGroups([
+    off("smu:o1", "Office PC", [running("t", "Gym", 20)]),
+    off("tabgod:o1", "Office PC", [running("g", "Profiles", 20)], { okAt: OK_AT - 1000 }),
+    off("smu:o2", "Farm PC", [running("t", "Club", 20)]),
+    off("smu:o3", "Spare PC", []),
+  ], NOW);
+  assert.deepEqual(b.filter((g) => g.drops.length).map((g) => g.name), ["Farm PC", "Office PC"]);
+  const all = Object.fromEntries(b.flatMap((g) => g.drops));
+  assert.deepEqual(all, { "smu:o1": OK_AT, "tabgod:o1": OK_AT - 1000, "smu:o2": OK_AT });
+  assert.deepEqual(buildGroups([off("smu:o1", "Office PC", [running("t", "Gym", 20)])], NOW, all)[0].drops, []);
+});
+
+test("cleared warnings are kept on this device, and unreadable or blocked storage clears nothing", () => {
+  const realLs = globalThis.localStorage;
+  const mem = new Map();
+  globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)) };
+  try {
+    assert.deepEqual(store.loadCleared(), {});
+    assert.equal(store.saveCleared({ "smu:o1": OK_AT }), true);
+    assert.deepEqual(store.loadCleared(), { "smu:o1": OK_AT });
+    mem.set("lmk.v1.cleared", '{"smu:o1":"x","smu:o2":5}');
+    assert.deepEqual(store.loadCleared(), { "smu:o2": 5 });
+    mem.set("lmk.v1.cleared", "{not json");
+    assert.deepEqual(store.loadCleared(), {});
+    globalThis.localStorage = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
+    assert.deepEqual(store.loadCleared(), {});
+    assert.equal(store.saveCleared({ a: 1 }), false);
+  } finally {
+    globalThis.localStorage = realLs;
+  }
+});
+
+test("the home screen: a cross clears a PC's warning, Clear all shows for more than one, Offline opens to why", () => {
+  const js = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(js, /buildGroups\(entries\(\), now, cleared\)/);
+  assert.match(js, /if \(g\.drops\.length\) \{\n\s*const x = button\("", "icon-btn clear-x", \(\) => clearDrops\(g\.drops\)\);/);
+  assert.match(js, /\$\("drops"\)\.hidden = warned < 2;/);
+  assert.match(js, /\$\("drops-clear"\)\.addEventListener\("click", clearAllDrops\)/);
+  assert.match(js, /store\.saveCleared\(cleared\)/);
+  assert.match(html, /<div id="drops" class="drops" hidden>/);
+  assert.match(html, /id="drops-clear">Clear all<\/button>/);
+  // offline is a quiet line with the reason behind it; no amber for it on the card
+  assert.match(js, /if \(a\.state === "offline" && !settingUp\(a\.key, now\)\) line\.append\(whyBox\(a, note, hint\)\);/);
+  assert.match(js, /offline: "", token: "warn"/);
 });
 
 test("row time: short time left and finish, learning, nothing", () => {
@@ -414,11 +529,11 @@ test("per-person and gap seconds are kept for the detail view", () => {
   assert.equal(t.gapSeconds, 20);
 });
 
-test("version 2.5.0 in both app and service worker; the detail view is in the page", () => {
+test("version 2.6.0 in both app and service worker; the detail view is in the page", () => {
   const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-  assert.match(app, /VERSION = "2.5.0"/);
-  assert.match(sw, /VERSION = "2.5.0"/);
+  assert.match(app, /VERSION = "2.6.0"/);
+  assert.match(sw, /VERSION = "2.6.0"/);
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   assert.ok(html.includes('id="detail"') && html.includes('id="detail-back"'));
 });
