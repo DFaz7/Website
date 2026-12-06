@@ -10,6 +10,8 @@ const DEVICE = "iPhone";
 const OLD_KEY = Buffer.from([4, ...new Array(64).fill(7)]).toString("base64url"); // an alert key no mock PC uses
 // Where this script reaches the mock; LMK_HOSTIP when the browser and the mock use another loopback address (see driver.mjs).
 const HOST = process.env.LMK_HOSTIP || "localhost";
+// PCs set up before a state starts were paired a day ago: past the app's setting-up time, as in everyday use.
+const PAIRED_BEFORE = () => Date.now() - 86_400_000;
 
 export const shown = (id) => `!document.getElementById(${JSON.stringify(id)}).hidden`;
 const LIST_READY = `(() => { const s = document.getElementById("summary"); const l = document.getElementById("list");
@@ -34,12 +36,12 @@ async function pairNode(port) {
     body: JSON.stringify({ code, device_name: DEVICE }) })).json();
   if (!r.token) throw new Error(`pairing with :${port} failed: ${JSON.stringify(r)}`);
   return { key: `${r.app}:${r.pc.id}`, app: r.app, url: `http://localhost:${port}`, pc: r.pc.id, name: r.pc.name, token: r.token,
-    deviceId: r.device_id, vapid: r.vapid_public_key || "", pushEndpoint: "", pairedAt: Date.now(), rotatedAt: Date.now() };
+    deviceId: r.device_id, vapid: r.vapid_public_key || "", pushEndpoint: "", pairedAt: PAIRED_BEFORE(), rotatedAt: Date.now() };
 }
 
 // A made-up paired PC at a port nothing listens on: it never answers anything.
 export const deadPc = (port, app, pc, name) => ({ key: `${app}:${pc}`, app, url: `http://localhost:${port}`, pc, name,
-  token: "dead", deviceId: "d_dead", vapid: "", pushEndpoint: "", pairedAt: Date.now(), rotatedAt: Date.now() });
+  token: "dead", deviceId: "d_dead", vapid: "", pushEndpoint: "", pairedAt: PAIRED_BEFORE(), rotatedAt: Date.now() });
 
 export function world(d, paired) {
   const w = { d, paired };
@@ -196,6 +198,18 @@ state("home-pc-and-app-off", { ports: [8791, 8792, 8797, 8798],
 state("home-tailscale-off", { ports: [],
   extra: [deadPc(8803, "smu", "c0ffee0000000001", "Spare PC"), deadPc(8803, "tabgod", "c0ffee0000000002", "Back room PC")],
   ready: `/Tailscale looks off/.test(document.getElementById("list").textContent)` });
+// A PC that stops answering in the middle of a run: a warning with a cross to clear it; two of them: Clear all too.
+state("home-stopped-mid-run", { ports: [8791, 8792, 8793], steps: async (w) => {
+  await mock(8793, "/dev/down?on=1");
+  await w.refreshNow();
+  await w.d.waitFor(`/Stopped answering mid-run/.test(document.getElementById("list").textContent)`, 15000, "mid-run warning");
+} });
+state("home-two-stopped-mid-run", { ports: [8791, 8792, 8793], steps: async (w) => {
+  await mock(8791, "/dev/down?on=1");
+  await mock(8793, "/dev/down?on=1");
+  await w.refreshNow();
+  await w.d.waitFor(`!document.getElementById("drops").hidden`, 15000, "Clear all");
+} });
 state("home-other-alert-key", { ports: [8791, 8793, 8801], ready: `/different alert key/.test(document.getElementById("list").textContent)` });
 state("home-update-banner", { ports: ALL, steps: async (w) => {
   // A real update: the worker's file changes on the site, the open app is offered it.
