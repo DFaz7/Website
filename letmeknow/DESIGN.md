@@ -9,13 +9,21 @@ the user is needed. Served by GitHub Pages at `https://dmftrading.co.uk/letmekno
 - Installable on iPhone/iPad (iOS 16.4+) from Safari: Share -> Add to Home Screen. No App Store. Listed on the
   Downloads page next to the Vault app. Updates itself; nothing to reinstall.
 - One card per PC (Office PC, Farm PC, ...): SMU and TabGod on one PC share its id and name from pairing, so each card
-  is one machine, with its state (Needs you, Running, Can't reach, Not paired, Checking, Idle). Inside, each app
-  (SMU or TabGod badge, each in its own colour) lists its tasks that run or need the user: task name, time left
-  with the finish time (or "learning the form"), a done / failed / left bar and counts, and when it needs the user,
-  the reason and what to do. An app with nothing running says so ("Nothing running · 12 left"); one that doesn't
-  answer says "Can't reach Office PC · last known 3 min ago" and keeps its last known tasks, greyed. Cards: needs you
-  first, then running by least time left, then problems, then checking, then idle; ties by name. Two columns on a
-  wide iPad.
+  is one machine, with its state (Needs you, Stopped answering, Running, Not paired, Checking, Idle, Offline).
+  Inside, each app (SMU or TabGod badge, each in its own colour) lists its tasks that run or need the user: task
+  name, time left with the finish time (or "learning the form"), a done / failed / left bar and counts, and when it
+  needs the user, the reason and what to do. An app with nothing running says so ("Nothing running · 12 left").
+  Cards: needs you first, then stopped answering, then running by least time left, then problems, then checking,
+  then idle, then offline; ties by name. Two columns on a wide iPad.
+- A PC or app that doesn't answer is normal (off, asleep, on another network): its line says "Offline · last seen
+  3 min ago" in grey, with no warning colour and no old tasks; tapping the line shows why it can't be reached
+  (Decision 10). A PC paired in the last 10 minutes says why openly, as during setup.
+- A warning only when an app stops answering in the middle of a run: its last answer had a running task, one
+  waiting for the user, or `device.active`. The card turns amber ("Stopped answering"), the app's line says "Stopped
+  answering mid-run · last seen 3 min ago" with why under it, and its last known tasks stay, greyed. A cross on the
+  card clears it; with more than one, "Clear all" above the cards clears them all. A cleared warning is kept on this
+  device (`lmk.v1.cleared`: the app and the time of its last answer), so it stays cleared while that PC stays off,
+  and the next drop, after the PC has answered again, shows again.
 - Tapping a row opens its detail view: "What's wrong" (the full reason, the step and page it's stuck on, how long
   it has waited), "What to do" in plain words (the PC's own sentence, else one for the app and the kind of wait),
   progress (done / failed / left, time left, finish, per person) and the last few problems. Works with today's
@@ -80,7 +88,9 @@ the user is needed. Served by GitHub Pages at `https://dmftrading.co.uk/letmekno
     Tailscale account on both with HTTPS Certificates on, then pair), a Get Tailscale button and one Setup help link
     to the shared guide (`lib/setup.mjs` holds its address). When a PC gives no answer the app asks each failed PC's
     `GET /v1/hello` and compares with the PCs that did answer, to say which of these it is: no network on the phone,
-    Tailscale off on the phone, that PC (or its app) off, or the app slow to answer.
+    Tailscale off on the phone, that PC (or its app) off, or the app slow to answer. Adding a PC says it at once;
+    the list says it under a PC that stopped answering mid-run or was just paired, and otherwise only when the
+    person taps a PC's "Offline" line.
 11. **One pairing adds the rest (1.3, `lib/network.mjs`):** the phone keeps one random id (`phoneId`, 16 hex) and
     sends it with each pairing. After a pairing, on open and every 10 minutes it asks each paired app for
     `GET /v1/network` (every Let Me Know app on the PCs of the same Tailscale account) and pairs the ones it lacks with
