@@ -53,6 +53,9 @@ published with the rest of the site at `/letmeknow/`. `letmeknow/DESIGN.md` expl
   `letmeknow/dev/controls.expected.json`. A control that stops doing what it did, a new control with no entry and an
   entry with no control all fail. After a change on purpose: `--update`, then read the diff of the table.
   `--only=<part of a state id>` runs some states, `--sizes=393,820,1440` more sizes, `--inventory` only lists.
+  Run it on an idle PC: on a busy one, presses time out and `--update` records them as frozen (read the diff).
+  When another app holds 127.0.0.1:8791 (Sign Me Up does), start the mock with `--host 127.0.0.2` and run the
+  script with `LMK_HOSTIP=127.0.0.2`; the mock takes about 25 s to start answering.
 - Photos of every state at 375, 393, 430, 820, 1180 and 1440 px, dark and light, with a list of what is wrong on each
   (sideways scroll, controls under 44 px, clipped text): `node letmeknow/dev/shots.mjs --out=<folder>`.
 - Speed of the first drawing of the list (11 apps on 8 PCs, median and spread of N runs at normal and slowed CPU):
