@@ -405,7 +405,13 @@ themselves. Managed PCs never give out or take a key, and nothing here changes t
   `Gym list: no word from Office PC since 01:52 (it may be off or crashed)`; other reasons are ignored. (1.2) A went-quiet
   push also carries `"since":"<ISO 8601 UTC of the PC's last word>"`; when it reads as a time the phone writes the
   body itself, with that time on the phone's own clock (`<task>: no word from <PC> since 14:02 (it may be off or
-  crashed)`), so the sender may leave the clock out. Tapping an alert opens the app on `pc` (and `task` when given).
+  crashed)`), so the sender may leave the clock out. Optional, any version (phone 2.7.0): `id` (6-64 of `0-9A-Za-z_-`,
+  the same for every phone and for a retry of the same alert: the phone keeps it once), `url` (an `http(s)` link into
+  the sender's own page for what the alert is about, at most 500 characters, e.g. AnyPhone
+  `https://<pc>.ts.net:8444/#/runs`), `todo` (what the owner should do, at most 300 characters; the phone has its own
+  words per kind otherwise). The phone keeps every alert (the newest 200, on that device only) and a tap opens that
+  alert's own page: what happened, which app, PC and task, when, what to do, a button to the task's live page on `pc`
+  and one to `url`, and the list of recent alerts. An answer button still opens the task on `pc` and sends the answer.
 - When a push fires (per task):
   - `needs_you`: `needs_you` turns true, or its reason changes while true. Body `<task>: <reason>`.
   - `finished`: a run ends with nobody left. Body `<task>: done - <done> done, <failed> failed`.

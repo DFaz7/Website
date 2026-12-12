@@ -113,7 +113,9 @@ test("worker: a needs_you with a question gets the answer buttons, in the PC's o
   assert.deepEqual(plain(n.options.actions), [
     { action: "skip", title: "Skip this person" }, { action: "do_it", title: "I'll do it" }, { action: "retry", title: "Retry" },
   ]);
-  assert.deepEqual(plain(n.options.data), { app: "smu", pc: base.pc, task: "t1", kind: "needs_you", question: Q, answers: ["skip", "do_it", "retry"] });
+  const { alert, ...data } = plain(n.options.data);
+  assert.match(alert, /^[0-9a-z-]{6,64}$/);
+  assert.deepEqual(data, { app: "smu", pc: base.pc, task: "t1", kind: "needs_you", question: Q, answers: ["skip", "do_it", "retry"] });
 });
 
 test("worker: no buttons without a usable question, on other kinds, or from TabGod's plain alerts", async () => {

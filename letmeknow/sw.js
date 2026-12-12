@@ -1,6 +1,6 @@
 // Let Me Know service worker: the app shell offline, updates, and alerts.
 // VERSION must match app.js; a change here is what makes phones pick up a new version.
-const VERSION = "2.6.0";
+const VERSION = "2.7.0";
 const CACHE = `lmk-${VERSION}`;
 const LOCAL = ["localhost", "127.0.0.1"].includes(self.location.hostname);
 const SHELL = [
@@ -9,6 +9,7 @@ const SHELL = [
   "app.css",
   "app.js",
   "theme.js",
+  "lib/alerts.mjs",
   "lib/answer.mjs",
   "lib/api.mjs",
   "lib/nav.mjs",
@@ -167,10 +168,100 @@ function notice(p) {
   return { title: cut(p.title, 80) || t, options };
 }
 
+// ---------- The alert history ----------
+// Every alert is kept on this device (IndexedDB "lmk-alerts", store "alerts", key "id"), so a tap can open that
+// alert's own page even when the run it was about has ended, the PC is off, or the app was closed. lib/alerts.mjs
+// reads the same store; the newest KEEP_ALERTS are kept.
+const ALERT_DB = "lmk-alerts";
+const ALERT_STORE = "alerts";
+const KEEP_ALERTS = 200;
+
+// A sender's own id (so the same alert sent twice is kept once), else one made here.
+function alertId(p) {
+  if (typeof p.id === "string" && /^[0-9A-Za-z_-]{6,64}$/.test(p.id)) return p.id;
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// A link into the app that sent the alert: http(s) only, never a script or data link.
+function safeUrl(u) {
+  if (typeof u !== "string" || u.length > 500) return "";
+  try {
+    const x = new URL(u);
+    return x.protocol === "https:" || x.protocol === "http:" ? x.href : "";
+  } catch {
+    return "";
+  }
+}
+
+// What the alert's page shows: everything the push said, shaped and checked once here. Kept apart from the event so
+// tests can check it.
+function record(p, n, id, now) {
+  const at = Date.parse(p.at);
+  const d = n.options.data;
+  return {
+    id,
+    got: now,
+    at: Number.isFinite(at) ? at : null,
+    app: d.app,
+    pc: d.pc,
+    pcName: cut(p.pc_name, 40),
+    task: d.task,
+    taskName: cut(p.task_name, 80),
+    kind: d.kind,
+    reason: p.reason === "quiet" ? "quiet" : "",
+    title: n.title,
+    body: n.options.body,
+    todo: cut(p.todo, 300),
+    url: safeUrl(p.url),
+    question: d.question || "",
+    answers: d.answers || [],
+    read: false,
+  };
+}
+
+function openAlerts() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open(ALERT_DB, 1);
+    r.onupgradeneeded = () => {
+      const s = r.result.createObjectStore(ALERT_STORE, { keyPath: "id" });
+      s.createIndex("got", "got");
+    };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+
+// Keeps one alert and drops the oldest past KEEP_ALERTS. Never stops the alert being shown.
+async function keepAlert(rec) {
+  if (typeof indexedDB === "undefined") return;
+  try {
+    const db = await openAlerts();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(ALERT_STORE, "readwrite");
+      const s = tx.objectStore(ALERT_STORE);
+      s.put(rec);
+      const keys = s.index("got").getAllKeys();
+      keys.onsuccess = () => {
+        const extra = keys.result.length - KEEP_ALERTS;
+        for (let i = 0; i < extra; i++) s.delete(keys.result[i]);
+      };
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // storage full or blocked: the alert still shows
+  }
+}
+
 self.addEventListener("push", (event) => {
-  const n = notice(readPush(event));
+  const p = readPush(event);
+  const n = notice(p);
+  const id = alertId(p);
+  n.options.data.alert = id;
   event.waitUntil(
     (async () => {
+      await keepAlert(record(p, n, id, Date.now()));
       await self.registration.showNotification(n.title, n.options);
       // An open app refreshes at once instead of at its next poll.
       for (const w of await self.clients.matchAll({ type: "window" })) w.postMessage({ type: "refresh" });
@@ -178,14 +269,16 @@ self.addEventListener("push", (event) => {
   );
 });
 
-// Tapping an alert opens the app on that PC and task: an open window is told by message, else a new one opens at
-// ./?pc=..&app=..&task=.. One of its answer buttons does the same and adds the answer (&q=..&answer=..), which the
-// app sends to the PC once and shows what came of it on that task's page.
+// Tapping an alert opens that alert's own page (./?alert=<id>, with the PC and task too): an open window is told by
+// message, else a new one opens. One of its answer buttons opens the task instead and adds the answer
+// (&q=..&answer=..), which the app sends to the PC once and shows what came of it on that task's page.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const d = event.notification.data || {};
   const reply = d.question && Array.isArray(d.answers) && d.answers.includes(event.action) ? event.action : "";
+  const alert = typeof d.alert === "string" ? d.alert : "";
   const target = new URL("./", self.location);
+  if (alert) target.searchParams.set("alert", alert);
   if (d.pc) {
     target.searchParams.set("pc", d.pc);
     if (d.app) target.searchParams.set("app", d.app);
@@ -201,8 +294,9 @@ self.addEventListener("notificationclick", (event) => {
       for (const w of wins) {
         if ("focus" in w) {
           await w.focus();
-          if (d.pc) {
-            const m = { type: "open", pc: d.pc, app: d.app || "", task: d.task || "" };
+          if (d.pc || alert) {
+            const m = { type: "open", pc: d.pc || "", app: d.app || "", task: d.task || "" };
+            if (alert) m.alert = alert;
             if (reply) Object.assign(m, { question: d.question, answer: reply });
             w.postMessage(m);
           }

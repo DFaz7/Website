@@ -266,6 +266,13 @@ function loadWorker({ windows = [] } = {}) {
   return { shown, opened, fire };
 }
 
+// A tapped alert's address without its alert id (made fresh for each push).
+const noAlert = (u) => {
+  const x = new URL(u);
+  assert.ok(x.searchParams.get("alert"));
+  x.searchParams.delete("alert");
+  return x.href;
+};
 const pushEvent = (payload) => ({ data: { json: () => (typeof payload === "string" ? JSON.parse(payload) : payload) } });
 const base = { v: 1, app: "smu", pc: "a1b2c3d4e5f60718", pc_name: "Office PC", task: "t1", task_name: "Gym list",
   at: "2026-11-01T00:12:31+00:00" };
@@ -279,7 +286,9 @@ test("worker: the PC's own title and body are shown, tagged per PC and task, wit
   assert.equal(n.options.tag, "smu-a1b2c3d4e5f60718-t1");
   assert.equal(n.options.renotify, true);
   assert.equal(n.options.timestamp, Date.parse(base.at));
-  assert.deepEqual({ ...n.options.data }, { app: "smu", pc: "a1b2c3d4e5f60718", task: "t1", kind: "needs_you" });
+  const { alert, ...data } = n.options.data;
+  assert.match(alert, /^[0-9a-z-]{6,64}$/);
+  assert.deepEqual(data, { app: "smu", pc: "a1b2c3d4e5f60718", task: "t1", kind: "needs_you" });
 });
 
 test("worker: its own words for every kind when title and body are missing, including went quiet", async () => {
@@ -470,7 +479,7 @@ test("worker: a QueFix alert shows as sent and its tap opens the QueFix list on 
   assert.equal(n.options.body, "QueFix: 7 should be before 3");
   assert.equal(n.options.tag, "tabgod-a1b2c3d4e5f60718-quefix");
   await w.fire("notificationclick", { notification: { close() {}, data: n.options.data } });
-  assert.deepEqual(w.opened, ["https://dmftrading.co.uk/letmeknow/?pc=a1b2c3d4e5f60718&app=tabgod&task=quefix"]);
+  assert.deepEqual(w.opened.map(noAlert), ["https://dmftrading.co.uk/letmeknow/?pc=a1b2c3d4e5f60718&app=tabgod&task=quefix"]);
 });
 
 test("worker: a queue alert reads cleanly on the lock screen, keeps its own place and opens the QueFix list", async () => {
@@ -492,5 +501,5 @@ test("worker: a queue alert reads cleanly on the lock screen, keeps its own plac
     assert.ok(!/needs you/i.test(n.title));
   }
   await w.fire("notificationclick", { notification: { close() {}, data: c.options.data } });
-  assert.deepEqual(w.opened, ["https://dmftrading.co.uk/letmeknow/?pc=a1b2c3d4e5f60718&app=tabgod&task=quefix"]);
+  assert.deepEqual(w.opened.map(noAlert), ["https://dmftrading.co.uk/letmeknow/?pc=a1b2c3d4e5f60718&app=tabgod&task=quefix"]);
 });

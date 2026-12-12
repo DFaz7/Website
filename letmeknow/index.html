@@ -35,6 +35,10 @@
       <p class="summary" id="summary" hidden></p>
     </div>
     <div class="top-actions">
+      <button type="button" class="icon-btn" id="open-alerts" aria-label="Recent alerts">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>
+        <span class="dot" id="alerts-unread" hidden></span>
+      </button>
       <button type="button" class="icon-btn" id="open-add" aria-label="Add a PC">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
@@ -150,6 +154,24 @@
     <span class="bar-gap"></span>
   </header>
   <div class="sheet-body" id="detail-body"></div>
+</section>
+
+<section id="alerts" class="view sheet" hidden aria-labelledby="alerts-title">
+  <header class="bar">
+    <button type="button" class="link back" data-close aria-label="Back to the list"><span aria-hidden="true">‹</span> Back</button>
+    <div class="bar-mid"><h2 id="alerts-title">Recent alerts</h2></div>
+    <button type="button" class="link" id="alerts-clear" hidden>Clear</button>
+  </header>
+  <div class="sheet-body" id="alerts-body"></div>
+</section>
+
+<section id="alert" class="view sheet" hidden aria-labelledby="alert-title">
+  <header class="bar">
+    <button type="button" class="link back" data-close aria-label="Back"><span aria-hidden="true">‹</span> Back</button>
+    <div class="bar-mid"><h2 id="alert-title">Alert</h2><p class="bar-sub" id="alert-sub" hidden></p></div>
+    <span class="bar-gap"></span>
+  </header>
+  <div class="sheet-body" id="alert-body"></div>
 </section>
 
 <template id="empty-tpl">

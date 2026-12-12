@@ -1,4 +1,5 @@
 // Let Me Know: the status of SMU, TabGod and AnyPhone on each paired PC, and alerts when one needs you.
+import * as alerts from "./lib/alerts.mjs";
 import * as api from "./lib/api.mjs";
 import * as nav from "./lib/nav.mjs";
 import * as network from "./lib/network.mjs";
@@ -6,7 +7,7 @@ import * as push from "./lib/push.mjs";
 import * as setup from "./lib/setup.mjs";
 import * as store from "./lib/store.mjs";
 import * as tokens from "./lib/tokens.mjs";
-import { answerFromParams, answerView, resultOf } from "./lib/answer.mjs";
+import { LABELS, answerFromParams, answerView, resultOf } from "./lib/answer.mjs";
 import { patchChildren } from "./lib/patch.mjs";
 import { startScan } from "./lib/scan.mjs";
 import {
@@ -15,7 +16,7 @@ import {
   reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.6.0";
+export const VERSION = "2.7.0";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -712,6 +713,185 @@ function toHome() {
   else if ($("home").hidden) closeSheet();
 }
 
+// ---------- An alert's own page, and the recent alerts ----------
+
+// The alert page open: its id, "" for the list of recent alerts, null for neither.
+let alertOf = null;
+
+// The paired PC an alert came from, if this device still has it.
+function pcOfAlert(rec) {
+  if (!rec || !rec.pc) return null;
+  return state.pcs.find((p) => p.pc === rec.pc && p.app === rec.app) || state.pcs.find((p) => p.pc === rec.pc) || null;
+}
+
+function fact(label, value) {
+  const r = el("div", "fact");
+  r.append(el("span", "fact-label", label), el("span", "fact-value", value));
+  return r;
+}
+
+function alertTime(rec) {
+  const t = rec.at || rec.got;
+  return `${whenText(t, Date.now())} · ${agoText(Date.now() - t)}`;
+}
+
+async function openAlert(id, push = true, back = false) {
+  alertOf = id;
+  detailOf = null;
+  const rec = await alerts.getAlert(id);
+  if (alertOf !== id) return; // another screen was opened meanwhile
+  renderAlert(rec);
+  show("alert", back);
+  if (push) remember("alert", { id });
+  if (rec && !rec.read) alerts.markRead(id).then(unreadDot);
+}
+
+function renderAlert(rec) {
+  const body = $("alert-body");
+  body.replaceChildren();
+  $("alert-sub").hidden = true;
+  if (!rec) {
+    $("alert-title").textContent = "Alert";
+    const c = el("div", "card todo calm");
+    c.append(el("p", null, "This alert isn't on this device any more. It may have been cleared, or it came before this version of Let Me Know."));
+    body.append(c, allAlertsButton());
+    return;
+  }
+  $("alert-title").textContent = alerts.kindLabel(rec);
+  $("alert-sub").textContent = alerts.sourceText(rec);
+  $("alert-sub").hidden = false;
+
+  const head = el("div", "card an-head");
+  const chip = el("span", `chip ${alerts.kindTone(rec)}`.trim(), alerts.kindLabel(rec));
+  head.append(chip, el("h3", "an-title", rec.title), el("p", "an-text", rec.body));
+  body.append(head);
+
+  body.append(group("What to do"));
+  const todo = el("div", `card todo${rec.kind === "needs_you" || rec.kind === "failed" ? "" : " calm"}`);
+  todo.append(el("p", null, alerts.todoText(rec)));
+  const pc = pcOfAlert(rec);
+  if (pc && rec.kind === "needs_you" && rec.task && rec.question && rec.answers.length) {
+    const row = el("div", "answers");
+    for (const a of rec.answers) {
+      const btn = el("button", `btn ${a === "skip" ? "danger" : a === "do_it" ? "" : "ghost"}`.trim(), LABELS[a] || a);
+      btn.type = "button";
+      btn.addEventListener("click", () => {
+        sendAnswer(pc, rec.task, rec.question, a);
+        pendingOpen = { pc: rec.pc, app: rec.app, task: rec.task, reply: null, alert: "", until: Date.now() + 30_000 };
+        refresh();
+      });
+      row.append(btn);
+    }
+    todo.append(row);
+  }
+  body.append(todo);
+
+  // Ways into what sent it: the task or PC here, and the sender's own link.
+  const go = el("div", "an-go");
+  if (pc) {
+    const label = rec.kind === "queue" ? "Open QueFix" : rec.task ? "Open this task" : `Open ${pcName(pc)}`;
+    go.append(button(label, "btn wide", () => openFromAlert(pc, rec)));
+  }
+  if (rec.url) {
+    const a = el("a", "btn ghost wide", `Open ${alerts.appName(rec.app)}`);
+    a.href = rec.url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    go.append(a);
+  }
+  if (go.childNodes.length) body.append(go);
+
+  body.append(group("Details"));
+  const facts = el("div", "card an-facts");
+  facts.append(fact("App", alerts.appName(rec.app)));
+  if (rec.pcName || pc) facts.append(fact("PC", rec.pcName || pcName(pc)));
+  if (rec.taskName) facts.append(fact(rec.app === "anyphone" ? "Job" : "Task", rec.taskName));
+  facts.append(fact("When", alertTime(rec)));
+  if (rec.at && Math.abs(rec.got - rec.at) > 120_000) facts.append(fact("Arrived", whenText(rec.got, Date.now())));
+  body.append(facts);
+  if (rec.pc && !pc) body.append(el("p", "foot", "That PC isn't paired with this device now, so its live view can't open from here."));
+  body.append(allAlertsButton());
+}
+
+// The task's live page when the PC still shows it; else the list, at that PC's card (tryOpen), as a new history
+// entry so Back comes back to the alert.
+function openFromAlert(pc, rec) {
+  const task = rec.kind === "queue" ? "quefix" : rec.task;
+  const l = live.get(pc.key);
+  const t = task && task !== "quefix" && l && l.status && l.status.tasks.find((x) => x.id === task);
+  if (t) return openDetail(pc.key, t.id);
+  if (task === "quefix" && l && l.status && l.status.quefix) return openDetail(pc.key, "", "quefix");
+  alertOf = null;
+  show("home");
+  try {
+    history.pushState(null, "");
+  } catch {
+    // no history here
+  }
+  pendingOpen = { pc: rec.pc, app: rec.app, task, reply: null, alert: "", until: Date.now() + 30_000 };
+  refresh();
+}
+
+function allAlertsButton() {
+  return button("All recent alerts", "btn ghost wide an-all", () => openAlertList());
+}
+
+async function openAlertList(push = true, back = false, quiet = false) {
+  alertOf = "";
+  detailOf = null;
+  const list = await alerts.listAlerts();
+  if (alertOf !== "") return;
+  renderAlertList(list);
+  if (!quiet) {
+    show("alerts", back);
+    if (push) remember("alerts");
+  }
+}
+
+function renderAlertList(list) {
+  const body = $("alerts-body");
+  body.replaceChildren();
+  $("alerts-clear").hidden = !list.length;
+  if (!list.length) {
+    const c = el("div", "card todo calm");
+    c.append(el("p", null, "No alerts yet. Alerts that arrive on this device show here, newest first."));
+    body.append(c);
+    return;
+  }
+  const card = el("div", "card an-list");
+  const now = Date.now();
+  for (const rec of list) {
+    const b = el("button", `an-row${rec.read ? "" : " unread"}`);
+    b.type = "button";
+    const top = el("span", "an-row-top");
+    top.append(el("span", `chip ${alerts.kindTone(rec)}`.trim(), alerts.kindLabel(rec)),
+      el("span", "an-row-at", whenText(rec.at || rec.got, now)));
+    b.append(top, el("span", "an-row-title", rec.title), el("span", "an-row-body", rec.body),
+      el("span", "an-row-src", alerts.sourceText(rec)));
+    b.addEventListener("click", () => openAlert(rec.id));
+    card.append(b);
+  }
+  body.append(card);
+  body.append(el("p", "foot", "Kept on this device only. The newest 200 are kept."));
+}
+
+async function unreadDot() {
+  const list = await alerts.listAlerts();
+  const n = list.filter((r) => !r.read).length;
+  $("alerts-unread").hidden = !n;
+  $("open-alerts").setAttribute("aria-label", n ? `Recent alerts, ${n} new` : "Recent alerts");
+}
+
+function setupAlerts() {
+  $("alerts-clear").addEventListener("click", async () => {
+    if (!confirm("Clear every alert kept on this device?")) return;
+    await alerts.clearAlerts();
+    renderAlertList([]);
+    unreadDot();
+  });
+  unreadDot();
+}
+
 // ---------- Answering the PC's question from the phone ----------
 
 // Sends one answer (a tap here, or an alert's button) and shows what came of it on that task's detail view. The PC
@@ -748,10 +928,15 @@ function setupDetail() {
   // Back (or forward) lands on an entry: show the screen it names, as it was.
   addEventListener("popstate", (e) => {
     const to = nav.screenFor(e.state, state.pcs.map((p) => p.key));
-    if (to.screen === "detail") {
+    if (to.screen === "alert" || to.screen === "alerts") {
+      detailOf = null;
+      if (to.screen === "alert") openAlert(to.id, false, true);
+      else openAlertList(false, true);
+    } else if (to.screen === "detail") {
       openDetail(to.key, to.taskId, to.view, false, true);
     } else if (to.screen === "settings") {
       detailOf = null;
+      alertOf = null;
       stopScan();
       if ($("settings").hidden) openSettings(false, true);
     } else if (to.screen === "add") {
@@ -775,7 +960,7 @@ let pendingOpen = readOpenParams();
 
 function readOpenParams() {
   const q = new URLSearchParams(location.search);
-  if (!q.get("pc")) return null;
+  if (!q.get("pc") && !q.get("alert")) return null;
   try {
     history.replaceState(null, "", location.pathname);
   } catch {
@@ -783,12 +968,19 @@ function readOpenParams() {
   }
   // An alert's answer button (Skip this person, I'll do it, Retry) adds &q=<question>&answer=<answer>: sent once.
   return { pc: q.get("pc") || "", app: q.get("app") || "", task: q.get("task") || "", reply: answerFromParams(q),
-    until: Date.now() + 30_000 };
+    alert: q.get("alert") || "", until: Date.now() + 30_000 };
 }
 
 function tryOpen() {
   const o = pendingOpen;
   if (!o) return;
+  // A plain tap opens that alert's own page, which works whatever the PC says now. An answer button goes on to the
+  // task below, as before.
+  if (o.alert && !o.reply) {
+    pendingOpen = null;
+    openAlert(o.alert);
+    return;
+  }
   const pc = state.pcs.find((p) => p.pc === o.pc && p.app === o.app) || state.pcs.find((p) => p.pc === o.pc);
   if (!pc) {
     pendingOpen = null;
@@ -1672,6 +1864,7 @@ function openSettings(push = true, back = false) {
 function setupSettings() {
   $("open-settings").addEventListener("click", () => openSettings());
   $("open-add").addEventListener("click", openAdd);
+  $("open-alerts").addEventListener("click", () => openAlertList());
   $("push-btn").addEventListener("click", (e) => turnOnAlerts(e.currentTarget));
   $("unhide-btn").addEventListener("click", () => {
     state = { ...state, hidden: [] };
@@ -1748,10 +1941,16 @@ async function setupWorker() {
     const d = e.data || {};
     if (d.type === "open" && typeof d.pc === "string") {
       const reply = answerFromParams(new URLSearchParams({ q: String(d.question || ""), answer: String(d.answer || "") }));
-      pendingOpen = { pc: d.pc, app: String(d.app || ""), task: String(d.task || ""), reply, until: Date.now() + 30_000 };
+      pendingOpen = { pc: d.pc, app: String(d.app || ""), task: String(d.task || ""), reply,
+        alert: typeof d.alert === "string" ? d.alert : "", until: Date.now() + 30_000 };
       if (!$("add").hidden || !$("settings").hidden) show("home");
+      if (pendingOpen.alert && !reply) tryOpen();
       refresh();
-    } else if (d.type === "refresh" && state.pcs.length) refresh();
+    } else if (d.type === "refresh") {
+      unreadDot();
+      if (alertOf === "") openAlertList(false, false, true); // the list is open: show the new one
+      if (state.pcs.length) refresh();
+    }
   });
   setInterval(() => swReg.update().catch(() => {}), 30 * 60 * 1000);
   swReg.update().catch(() => {});
@@ -1785,6 +1984,8 @@ function init() {
   setupPull();
   for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", goBack);
   setupDetail();
+  setupAlerts();
+  if (pendingOpen && pendingOpen.alert && !pendingOpen.reply) tryOpen(); // opened from an alert: its page at once
   document.addEventListener("click", (e) => {
     if (e.target.closest("#settings [data-add]")) openAdd();
   });

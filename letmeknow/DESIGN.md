@@ -100,6 +100,13 @@ the user is needed. Served by GitHub Pages at `https://dmftrading.co.uk/letmekno
     removed. When the PCs of one account move to one shared alert key, the phone subscribes again with it (on
     iPhone: "Alerts need turning on again", Turn on). PROTOCOL.md, The owner's apps, has the wire format.
 
+12. **Every alert has its own page, kept on the phone.** A tap used to open the task on its PC, which showed
+    nothing once the run had ended (it drops out of `/v1/status`) or the PC was off. The service worker now keeps each
+    alert in IndexedDB (`lmk-alerts`, newest 200) before showing it, and a tap opens `./?alert=<id>`: the alert in full,
+    what to do, the task's live page when the PC still shows it, the sender's own `url`, and Recent alerts (the bell on
+    the list). Rejected: the PC keeping the history (the phone would need the PC up to read an alert about it being
+    down); localStorage (a service worker can't reach it).
+
 ## One-time setup
 
 1. Tailscale admin console -> DNS: MagicDNS on, **HTTPS Certificates: Enable** (only the owner of the Tailscale

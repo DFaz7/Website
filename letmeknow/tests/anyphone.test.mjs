@@ -101,7 +101,9 @@ test("anyphone: its alerts are tagged and opened as AnyPhone's, not as another a
   assert.equal(own.title, "Workshop PC finished");
   assert.equal(own.options.body, "Receive run: done - 40 done, 2 failed");
   assert.equal(own.options.tag, "anyphone-a1b2c3d4e5f60718-r1");
-  assert.deepEqual({ ...own.options.data }, { app: "anyphone", pc: "a1b2c3d4e5f60718", task: "r1", kind: "finished" });
+  const { alert, ...ownData } = own.options.data;
+  assert.ok(alert);
+  assert.deepEqual(ownData, { app: "anyphone", pc: "a1b2c3d4e5f60718", task: "r1", kind: "finished" });
   assert.equal(words.title, "Workshop PC finished");
   assert.equal(words.options.body, "Receive run: done");
 });
