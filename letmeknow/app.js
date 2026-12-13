@@ -735,14 +735,18 @@ function alertTime(rec) {
   return `${whenText(t, Date.now())} · ${agoText(Date.now() - t)}`;
 }
 
+// The screen opens at once (so a tap always lands on it), and fills in when the device's store has answered.
 async function openAlert(id, push = true, back = false) {
   alertOf = id;
   detailOf = null;
+  $("alert-title").textContent = "Alert";
+  $("alert-sub").hidden = true;
+  $("alert-body").replaceChildren();
+  show("alert", back);
+  if (push) remember("alert", { id });
   const rec = await alerts.getAlert(id);
   if (alertOf !== id) return; // another screen was opened meanwhile
   renderAlert(rec);
-  show("alert", back);
-  if (push) remember("alert", { id });
   if (rec && !rec.read) alerts.markRead(id).then(unreadDot);
 }
 
@@ -839,13 +843,13 @@ function allAlertsButton() {
 async function openAlertList(push = true, back = false, quiet = false) {
   alertOf = "";
   detailOf = null;
-  const list = await alerts.listAlerts();
-  if (alertOf !== "") return;
-  renderAlertList(list);
   if (!quiet) {
     show("alerts", back);
     if (push) remember("alerts");
   }
+  const list = await alerts.listAlerts();
+  if (alertOf !== "") return;
+  renderAlertList(list);
 }
 
 function renderAlertList(list) {

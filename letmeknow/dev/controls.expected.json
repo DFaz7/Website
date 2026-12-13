@@ -530,6 +530,14 @@
    "calls": [],
    "status": 0
   },
+  "alerts-blocked | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "alerts-blocked | button#open-settings: Settings | click": {
    "views": "settings",
    "steps": "",
@@ -895,6 +903,14 @@
    "calls": [],
    "status": 0
   },
+  "alerts-install-safari | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "alerts-install-safari | button#open-settings: Settings | click": {
    "views": "settings",
    "steps": "",
@@ -1256,6 +1272,14 @@
    "calls": [],
    "status": 0
   },
+  "alerts-none-in-browser | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "alerts-none-in-browser | button#open-settings: Settings | click": {
    "views": "settings",
    "steps": "",
@@ -1614,6 +1638,14 @@
    "msgs": [
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
    ],
+   "calls": [],
+   "status": 0
+  },
+  "alerts-off | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -1989,6 +2021,14 @@
    "msgs": [
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
    ],
+   "calls": [],
+   "status": 0
+  },
+  "alerts-off-failed | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -2372,6 +2412,14 @@
    "calls": [],
    "status": 0
   },
+  "alerts-old-ios | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "alerts-old-ios | button#open-settings: Settings | click": {
    "views": "settings",
    "steps": "",
@@ -2728,6 +2776,14 @@
    "msgs": [
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
    ],
+   "calls": [],
+   "status": 0
+  },
+  "alerts-turn-on-again | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -4152,6 +4208,14 @@
    "calls": [],
    "status": 0
   },
+  "firstrun-android | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "firstrun-android | button#open-settings: Settings | click": {
    "views": "settings",
    "steps": "",
@@ -4198,6 +4262,14 @@
    "msgs": [
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
    ],
+   "calls": [],
+   "status": 0
+  },
+  "firstrun-home-screen | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -4250,6 +4322,14 @@
    "calls": [],
    "status": 0
   },
+  "firstrun-safari-tab | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "firstrun-safari-tab | button#open-settings: Settings | click": {
    "views": "settings",
    "steps": "",
@@ -4284,6 +4364,14 @@
    "msgs": [
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
    ],
+   "calls": [],
+   "status": 0
+  },
+  "home-all | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -4639,6 +4727,14 @@
    "calls": [],
    "status": 0
   },
+  "home-anyphone-only | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "home-anyphone-only | button#open-settings: Settings | click": {
    "views": "settings",
    "steps": "",
@@ -4704,6 +4800,14 @@
    "msgs": [
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
    ],
+   "calls": [],
+   "status": 0
+  },
+  "home-legacy-pcs | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -4902,6 +5006,14 @@
    "calls": [],
    "status": 0
   },
+  "home-offline | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "home-offline | button#open-settings: Settings | click": {
    "views": "settings",
    "steps": "",
@@ -5038,6 +5150,14 @@
    "calls": [],
    "status": 0
   },
+  "home-one-pc | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "home-one-pc | button#open-settings: Settings | click": {
    "views": "settings",
    "steps": "",
@@ -5105,6 +5225,14 @@
    "msgs": [
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
    ],
+   "calls": [],
+   "status": 0
+  },
+  "home-other-alert-key | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -5227,6 +5355,14 @@
    "msgs": [
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
    ],
+   "calls": [],
+   "status": 0
+  },
+  "home-pc-and-app-off | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -5490,6 +5626,14 @@
    "msgs": [
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
    ],
+   "calls": [],
+   "status": 0
+  },
+  "home-smu-waits | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -5763,6 +5907,14 @@
    "calls": [],
    "status": 0
   },
+  "home-stopped-mid-run | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "home-stopped-mid-run | button#open-settings: Settings | click": {
    "views": "settings",
    "steps": "",
@@ -5924,6 +6076,14 @@
    "calls": [],
    "status": 0
   },
+  "home-tabgod-only | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
+   "calls": [],
+   "status": 0
+  },
   "home-tabgod-only | button#open-settings: Settings | click": {
    "views": "settings",
    "steps": "",
@@ -6005,6 +6165,14 @@
    "msgs": [
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
    ],
+   "calls": [],
+   "status": 0
+  },
+  "home-tailscale-off | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -6162,6 +6330,14 @@
    "msgs": [
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
    ],
+   "calls": [],
+   "status": 0
+  },
+  "home-two-stopped-mid-run | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [],
    "calls": [],
    "status": 0
   },
@@ -6356,6 +6532,16 @@
    "msgs": [
     "A new version is ready. Update",
     "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone."
+   ],
+   "calls": [],
+   "status": 0
+  },
+  "home-update-banner | button#open-alerts: Recent alerts | click": {
+   "views": "alerts",
+   "steps": "",
+   "title": "Recent alerts",
+   "msgs": [
+    "A new version is ready. Update"
    ],
    "calls": [],
    "status": 0
