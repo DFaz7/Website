@@ -8,6 +8,7 @@ import * as setup from "./lib/setup.mjs";
 import * as store from "./lib/store.mjs";
 import * as tokens from "./lib/tokens.mjs";
 import * as updatingCard from "./lib/updating.mjs";
+import * as whatsNew from "./lib/whatsnew.mjs";
 import { LABELS, answerFromParams, answerView, resultOf } from "./lib/answer.mjs";
 import { patchChildren } from "./lib/patch.mjs";
 import { startScan } from "./lib/scan.mjs";
@@ -17,7 +18,7 @@ import {
   reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.7.1";
+export const VERSION = "2.7.2";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -1932,6 +1933,49 @@ function showUpdating() {
   }, updatingCard.SLOW_MS);
 }
 
+// The "What's new" card: once per version, on the first open after an update. A first open only remembers the version.
+function setupWhatsNew() {
+  let seen = "";
+  try {
+    seen = localStorage.getItem(whatsNew.KEY) || "";
+  } catch {
+    return; // no storage: never show, never repeat
+  }
+  const p = whatsNew.plan(seen, VERSION);
+  if (p.store) {
+    try {
+      localStorage.setItem(whatsNew.KEY, p.store);
+    } catch {
+      // best effort
+    }
+  }
+  if (!p.show) return;
+  const card = $("whatsnew");
+  $("whatsnew-version").textContent = `Version ${p.show.version}`;
+  $("whatsnew-list").replaceChildren(
+    ...p.show.points.map((t) => {
+      const li = document.createElement("li");
+      li.textContent = t;
+      return li;
+    }),
+  );
+  const more = whatsNew.moreText(p.show.more);
+  $("whatsnew-more").textContent = more;
+  $("whatsnew-more").hidden = !more;
+  const close = () => {
+    card.hidden = true;
+    removeEventListener("keydown", onKey, true);
+  };
+  const onKey = (e) => {
+    if (e.key !== "Escape") return;
+    e.stopImmediatePropagation();
+    close();
+  };
+  $("whatsnew-ok").onclick = close;
+  addEventListener("keydown", onKey, true);
+  card.hidden = false;
+}
+
 async function setupWorker() {
   if (!("serviceWorker" in navigator)) return null;
   try {
@@ -2031,6 +2075,7 @@ function init() {
     else onOpen();
   });
   swReady = setupWorker();
+  setupWhatsNew();
   onOpen();
 }
 

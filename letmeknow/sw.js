@@ -1,6 +1,6 @@
 // Let Me Know service worker: the app shell offline, updates, and alerts.
 // VERSION must match app.js; a change here is what makes phones pick up a new version.
-const VERSION = "2.7.1";
+const VERSION = "2.7.2";
 const CACHE = `lmk-${VERSION}`;
 const LOCAL = ["localhost", "127.0.0.1"].includes(self.location.hostname);
 const SHELL = [
@@ -22,6 +22,7 @@ const SHELL = [
   "lib/store.mjs",
   "lib/tokens.mjs",
   "lib/updating.mjs",
+  "lib/whatsnew.mjs",
   "manifest.webmanifest",
   "icons/icon.svg",
   "icons/icon-192.png",

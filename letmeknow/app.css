@@ -513,9 +513,42 @@ svg { display: block; }
 .updating-bar { height: 6px; border-radius: 999px; background: var(--track); overflow: hidden; position: relative; }
 .updating-bar span {
   position: absolute; top: 0; bottom: 0; left: 0; width: 30%; border-radius: 999px; background: var(--accent-strong);
-  animation: updating-slide 1.4s ease-in-out infinite alternate;
+  transform: translate3d(0, 0, 0); will-change: transform; backface-visibility: hidden;
+  animation: updating-slide 1.4s cubic-bezier(.45, 0, .55, 1) infinite alternate;
 }
-@keyframes updating-slide { from { transform: translateX(0); } to { transform: translateX(calc(100% * 7 / 3)); } }
+@keyframes updating-slide {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(calc(100% * 7 / 3), 0, 0); }
+}
+.updating:not([hidden]) { animation: lmk-fade .18s ease-out; }
+.updating-card { max-height: calc(100% - 24px); overflow: auto; }
+@keyframes lmk-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes lmk-rise { from { opacity: 0; transform: translate3d(0, 10px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+
+/* The "What's new" card: first open of a new version. The page behind stays usable (only the card takes taps). */
+.whatsnew {
+  position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); box-sizing: border-box;
+  pointer-events: none; background: rgba(0, 0, 0, .28);
+}
+.whatsnew[hidden] { display: none; }
+.whatsnew-card {
+  pointer-events: auto; width: min(440px, 100%); max-height: 100%; overflow: auto; box-sizing: border-box;
+  padding: 22px 24px 18px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); color: var(--text);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, .4); animation: lmk-rise .22s ease-out;
+}
+.whatsnew-head { display: flex; align-items: center; gap: 14px; }
+.whatsnew-icon { width: 40px; height: 40px; border-radius: 9px; flex: none; }
+.whatsnew-head h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.25; }
+.whatsnew-version { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+.whatsnew-list { margin: 18px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 14px; line-height: 1.45; }
+.whatsnew-list li { position: relative; padding-left: 18px; }
+.whatsnew-list li::before {
+  content: ""; position: absolute; left: 2px; top: .55em; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-strong);
+}
+.whatsnew-more { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.whatsnew-foot { display: flex; justify-content: flex-end; margin-top: 18px; }
+.whatsnew-foot .btn { min-width: 96px; min-height: 44px; }
 .updating-foot { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
 
 /* The update bar floats over the bottom: the page leaves room under its last button */
@@ -563,6 +596,7 @@ body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-botto
   .pull, .bar-done, .bar-failed, .pc, .btn, .task { transition: none; }
   .pill.on::before { animation: none; }
   .updating-bar span { animation: none; width: 100%; opacity: .6; }
+  .updating:not([hidden]), .whatsnew-card { animation: none; }
 }
 
 /* Short titles share their words evenly over their lines instead of leaving one on the last */
