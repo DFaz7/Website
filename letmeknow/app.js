@@ -7,6 +7,7 @@ import * as push from "./lib/push.mjs";
 import * as setup from "./lib/setup.mjs";
 import * as store from "./lib/store.mjs";
 import * as tokens from "./lib/tokens.mjs";
+import * as updatingCard from "./lib/updating.mjs";
 import { LABELS, answerFromParams, answerView, resultOf } from "./lib/answer.mjs";
 import { patchChildren } from "./lib/patch.mjs";
 import { startScan } from "./lib/scan.mjs";
@@ -16,7 +17,7 @@ import {
   reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.7.0";
+export const VERSION = "2.7.1";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -1913,6 +1914,24 @@ function setupSettings() {
 
 // ---------- Service worker, updates ----------
 
+// The "Updating Let Me Know" card: up from the Update tap until the page reloads; after 10 s it says to reopen.
+function showUpdating() {
+  const started = Date.now();
+  $("update").hidden = true;
+  $("updating").hidden = false;
+  fetch("sw.js", { cache: "no-store" })
+    .then((r) => (r.ok ? r.text() : ""))
+    .then((t) => {
+      const line = updatingCard.versionLine(updatingCard.versionFromScript(t), VERSION);
+      $("updating-version").textContent = line;
+      $("updating-version").hidden = !line;
+    })
+    .catch(() => {});
+  setTimeout(() => {
+    $("updating-status").textContent = updatingCard.statusText(Math.max(Date.now() - started, updatingCard.SLOW_MS));
+  }, updatingCard.SLOW_MS);
+}
+
 async function setupWorker() {
   if (!("serviceWorker" in navigator)) return null;
   try {
@@ -1925,6 +1944,7 @@ async function setupWorker() {
     $("update").hidden = false;
     $("update-btn").onclick = () => {
       updating = true;
+      showUpdating();
       w.postMessage("skip-waiting");
     };
   };

@@ -495,6 +495,29 @@ svg { display: block; }
   box-shadow: 0 8px 30px rgba(0, 0, 0, .35);
 }
 
+/* The "Updating Let Me Know" card: shown from the Update tap until the page reloads */
+.updating {
+  position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .55);
+}
+.updating[hidden] { display: none; }
+.updating-card {
+  width: min(400px, 92%); box-sizing: border-box; padding: 24px 28px 20px; border-radius: 16px;
+  background: var(--card); border: 1px solid var(--line); color: var(--text); box-shadow: 0 16px 48px rgba(0, 0, 0, .4);
+}
+.updating-head { display: flex; align-items: center; gap: 16px; }
+.updating-icon { width: 48px; height: 48px; border-radius: 11px; flex: none; }
+.updating-head h2 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.2; }
+.updating-version { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.updating-status { margin: 22px 0 14px; font-size: 14px; }
+.updating-bar { height: 6px; border-radius: 999px; background: var(--track); overflow: hidden; position: relative; }
+.updating-bar span {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 30%; border-radius: 999px; background: var(--accent-strong);
+  animation: updating-slide 1.4s ease-in-out infinite alternate;
+}
+@keyframes updating-slide { from { transform: translateX(0); } to { transform: translateX(calc(100% * 7 / 3)); } }
+.updating-foot { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
+
 /* The update bar floats over the bottom: the page leaves room under its last button */
 body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-bottom) + 84px); }
 
@@ -539,6 +562,7 @@ body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-botto
   .view.enter, .view.enter-back { animation: none; }
   .pull, .bar-done, .bar-failed, .pc, .btn, .task { transition: none; }
   .pill.on::before { animation: none; }
+  .updating-bar span { animation: none; width: 100%; opacity: .6; }
 }
 
 /* Short titles share their words evenly over their lines instead of leaving one on the last */

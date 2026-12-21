@@ -26,6 +26,20 @@
   <span>A new version is ready.</span>
   <button type="button" class="btn small light" id="update-btn">Update</button>
 </div>
+<div id="updating" class="updating" role="alertdialog" aria-modal="true" aria-labelledby="updating-title" aria-describedby="updating-status" hidden>
+  <div class="updating-card">
+    <div class="updating-head">
+      <img class="updating-icon" src="icons/icon-192.png" alt="" width="48" height="48">
+      <div>
+        <h2 id="updating-title">Updating Let Me Know</h2>
+        <p class="updating-version" id="updating-version" hidden></p>
+      </div>
+    </div>
+    <p class="updating-status" id="updating-status" aria-live="polite">Installing the update&hellip;</p>
+    <div class="updating-bar" aria-hidden="true"><span></span></div>
+    <p class="updating-foot">Let Me Know opens again by itself.</p>
+  </div>
+</div>
 <p id="announce" class="sr-only" aria-live="polite"></p>
 
 <main id="home" class="view home">
