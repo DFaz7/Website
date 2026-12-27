@@ -29,6 +29,18 @@ export const WHATS_NEW = {
       "Old work no longer shows as still running after a break.",
     ],
   },
+  "2.8.1": {
+    better: [
+      "On Android, an alert’s own buttons are now “I’ll do it” and “Retry” first. “Skip this person” comes last, as in the app.",
+      "The way to “Pair a phone” is now described so that it fits every app.",
+    ],
+    fixed: [
+      "QueFix on Timed no longer sounds like a fault while it waits for its next scan. When TabGod says how often it scans, you also see when the next one is due.",
+      "Settings now also says that you get an alert when a profile is near the front of its queue.",
+      "A PC that is turned off after its run has finished no longer shows as stopped in the middle of it.",
+      "An alert that came while the app was in the background is there when you come back.",
+    ],
+  },
 };
 
 const num = (v) => String(v).split(".").map((n) => parseInt(n, 10) || 0);

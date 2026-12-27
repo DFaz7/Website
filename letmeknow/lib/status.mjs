@@ -148,6 +148,8 @@ export function normalizeIdentity(raw) {
 
 export const QUEFIX_TASK = "quefix"; // its id in TabGod's tasks and alerts
 
+const DAY_S = 24 * 3600; // the longest wait TabGod's Timed can be set to
+
 // TabGod's optional `quefix`: null when missing or unusable. Rows sure first, then by rank, at most 100; names masked again here and
 // "Window <rank>" when blank; at most 5 out-of-order pairs.
 export function normalizeQuefix(raw) {
@@ -185,8 +187,11 @@ export function normalizeQuefix(raw) {
   // TabGod judges the order by the readings it is sure of: with fewer than two of them there is no order to speak of,
   // though it answers "in order" (it found nothing wrong).
   const order = out || raw.in_order === false ? "out" : rows.filter((r) => r.sure).length > 1 ? "in" : "unknown";
+  const every = raw.every_seconds;
   return {
     live: raw.live === true,
+    // Seconds from one scan to the next: 0 without a break, 5 to 86400 on Timed; null when TabGod doesn't say.
+    every: raw.live === true && Number.isInteger(every) && (every === 0 || (every >= 5 && every <= DAY_S)) ? every : null,
     scannedAt: when(raw.scanned_at),
     windows,
     // Windows that showed no queue number. Not known where the list was cut at 100.
@@ -221,23 +226,53 @@ export function scanAge(q, off, now) {
 }
 
 // TabGod scans without a break, or every N seconds (60 when nothing else was picked), and a scan of 100 windows takes about
-// 15 s. The time from one scan to the next is seen here from the scans' own times; `gaps` are the last two.
+// 15 s. The time from one scan to the next is seen here from the scans' own times; `gaps` are the last two. A longer one
+// (a long Timed wait, a PC that slept, this app closed meanwhile) says that what was seen before may hold no more.
 const LIVE_MS = 90_000, GAP_MAX_MS = 10 * 60_000;
 export function scanGaps(gaps, was, scannedAt) {
   const gap = was != null && scannedAt != null ? scannedAt - was : 0;
-  return gap > 0 && gap <= GAP_MAX_MS ? [...gaps, gap].slice(-2) : gaps;
+  return gap > GAP_MAX_MS ? [] : gap > 0 ? [...gaps, gap].slice(-2) : gaps;
 }
 export const liveLimit = (gaps = []) => (gaps.length ? Math.max(LIVE_MS, 1.5 * Math.min(...gaps) + 30_000) : LIVE_MS);
 
-// { live, old, text }. live: the PC answers, live mode is on there and the reading is as new as its scans come. old: what is
-// shown may no longer be so (a scan made by hand has its age beside it, and is not old while the PC answers).
-export function quefixState(q, { answers, off, gaps, now }) {
-  const age = scanAge(q, off, now);
-  const live = q.live && answers && (q.scannedAt == null || (age != null && age < liveLimit(gaps)));
+// On Timed a scan ends this long after its time at the latest: the scan itself, and the way to this device.
+const SCAN_MS = 2 * 60_000;
+// Until when a reading counts as live, and from when on the next one is missing (ages in ms). TabGod's `live` is true only
+// while it plans more scans, so where it doesn't say how far apart they are, an older reading waits for the next one: a day at
+// most, or less where scans were seen to come more often.
+function limits(q, gaps) {
+  if (q.every) {
+    const late = q.every * 1000 + SCAN_MS;
+    return { live: q.every * 1000 <= GAP_MAX_MS ? late : LIVE_MS, late };
+  }
+  const live = liveLimit(gaps);
+  return { live, late: q.every === 0 || (gaps && gaps.length) ? live : DAY_S * 1000 + SCAN_MS };
+}
+
+// { live, waiting, old, text, due }. live: the PC answers, live mode is on there and the reading is as new as its scans come.
+// waiting: it is older than that, and the next scan is still to come (`due`: in how many ms, below 0 when that is past; null
+// when it isn't known). old: what is shown may no longer be so (a scan made by hand has its age beside it, and is not old while
+// the PC answers). failing: TabGod says that its scans fail.
+export function quefixState(q, { answers, off, gaps, now, failing = false }) {
+  const age = scanAge(q, off, now), limit = limits(q, gaps);
+  const live = q.live && answers && (q.scannedAt == null || (age != null && age < limit.live));
+  const waiting = q.live && answers && !failing && !live && age != null && age < limit.late;
   const known = q.scannedAt == null || age != null;
   const text = live ? (age == null ? "Live" : `Live · scanned ${agoText(age)}`) : age != null ? `Last reading ${agoText(age)}`
     : known ? "Not live" : "Checking…";
-  return { live, old: known && !live && (q.live || !answers), text };
+  return { live, waiting, old: known && !live && !waiting && (q.live || !answers), text, due: q.every && age != null ? q.every * 1000 - age : null };
+}
+
+// Why a reading isn't live although live mode is on and the PC answers; "" when there is nothing to say.
+export function quefixWaits(q, st, device) {
+  if (st.waiting) {
+    if (st.due == null) return `TabGod on ${device} scans again by itself. On Timed, that is once the set time is up.`;
+    return st.due < 60_000 ? "QueFix is on Timed. The next scan is due about now." : `QueFix is on Timed. The next scan is due in about ${leftText(st.due / 1000)}.`;
+  }
+  if (st.live || !st.old) return ""; // (a scan made by hand: its age says it all)
+  if (st.due != null) return `QueFix is on Timed. The next scan was due ${leftText(-st.due / 1000)} ago, but ${device} has no newer reading.`;
+  if (q.every === 0) return `Live is on in TabGod, but ${device} has no newer reading.`;
+  return `${device} has no newer reading, though its scans came more often before. If QueFix isn’t on a longer Timed now, look at it there.`;
 }
 
 // What a card and the list say of a reading, each { text, look, part }: near the front, the order, and
@@ -407,6 +442,16 @@ export function dropped(e, cleared = {}) {
   return e.error === "offline" && !!e.okAt && midRun(e.status) && cleared[e.key] !== e.okAt;
 }
 
+// Whether alerts say that every run in an app's last answer has ended since: then a PC that doesn't answer was turned off after
+// its work, not in the middle of it. `list`: the alerts kept on this device. One that was sent before that answer, and only came
+// later, may be about an earlier run of the task. "Went quiet" is no end: nobody knows.
+export function endedSince(e, pc, list) {
+  if (!pc || !e.status || !e.okAt) return false;
+  const on = e.status.tasks.filter((t) => t.running || t.needsYou);
+  return on.length > 0 && on.every((t) => list.some((a) => a.app === e.app && a.pc === pc && a.task === t.id
+    && ["finished", "failed", "stopped"].includes(a.kind) && a.reason !== "quiet" && Math.min(a.got, a.at || a.got) > e.okAt));
+}
+
 // The cleared drops still worth keeping: a removed app's entry goes, and so does one whose app has answered since.
 export function keepCleared(cleared, entries) {
   const out = {};
@@ -526,7 +571,7 @@ export function whatToDo(app, task, device) {
   if (!task.needsYou) return "";
   if (task.detail && task.detail.whatToDo) return task.detail.whatToDo;
   const on = device || "the PC";
-  if (app === "tabgod") return `Open TabGod on ${on}, the window was left for you on that profile.`;
+  if (app === "tabgod") return `Open TabGod on ${on}. The window was left for you on that profile.`;
   if (app !== "smu") return `Open ${APP_NAMES[app] || "the app"} on ${on} to see what it needs.`;
   switch (kindOf(app, task)) {
     case "attention":

@@ -107,6 +107,11 @@ export const LOST = "The test alert didn't arrive. Tap Repair, then send another
 // The same after Repair: a new address didn't help. homeScreen: this is the Home Screen app.
 export const lostAgain = (homeScreen) => "The test alert still didn't arrive. Restart this device, then send another. "
   + (homeScreen ? "If that doesn't help, remove Let Me Know from the Home Screen, add it again and pair your PCs." : "If that doesn't help, clear this site's data in the browser and pair your PCs again.");
+// Turning alerts on failed. homeScreen: this is the Home Screen app of a phone or iPad.
+export const alertsFailed = (homeScreen) => "Alerts didn't turn on. Try again. If it keeps failing, "
+  + (homeScreen ? "remove the app from the Home Screen, add it again and pair once more." : "clear this site's data in the browser and pair once more.");
+// A browser without alerts (an iPhone or iPad has its own cards for that).
+export const NO_ALERTS = "This browser can't get alerts. Open this page in another one, such as Chrome or Edge, and pair there.";
 // The browser gives no answer about alerts.
 export const STUCK = "Close Let Me Know and open it again. If this stays, restart this device.";
 

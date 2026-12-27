@@ -13,12 +13,12 @@ import { LABELS, answerFromParams, answerView, resultOf } from "./lib/answer.mjs
 import { patchChildren, patchInto, patchKeyed } from "./lib/patch.mjs";
 import { startScan } from "./lib/scan.mjs";
 import {
-  APP_NAMES, GROUP_LABELS, QUEFIX_TASK, agoText, appFromUrl, appNote, buildGroups, clockOff, codeAsTyped, guessDeviceName, keepCleared, needsYouCount,
-  normalizeAddress, normalizeCode, normalizeStatus, outOfOrderRows, pairText, parsePairing, perPersonText, profileWord, quefixLine, quefixSort, quefixState,
+  APP_NAMES, GROUP_LABELS, QUEFIX_TASK, agoText, appFromUrl, appNote, buildGroups, clockOff, codeAsTyped, endedSince, guessDeviceName, keepCleared, needsYouCount,
+  normalizeAddress, normalizeCode, normalizeStatus, outOfOrderRows, pairText, parsePairing, perPersonText, profileWord, quefixLine, quefixSort, quefixState, quefixWaits,
   quefixSum, quefixTags, reachText, rowTime, scanGaps, sortText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.8.0";
+export const VERSION = "2.8.1";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -49,11 +49,14 @@ const [wide, ...wider] = [760, 1400, 1900, 3000].map((w) => matchMedia(`(min-wid
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const sent = new Map(); // "<pc key>/<task id>" -> the last answer sent for that task: { question, answer, state, text }
 
+// Whether this is the app on the Home Screen, not a page in a browser.
+const onHomeScreen = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+
 // Alerts
 const supported = push.support({
   ua: navigator.userAgent,
   touchPoints: navigator.maxTouchPoints || 0,
-  standalone: navigator.standalone === true || matchMedia("(display-mode: standalone)").matches,
+  standalone: onHomeScreen(),
   hasPush: "serviceWorker" in navigator && "PushManager" in window && "Notification" in window,
 });
 let alertsNow = "nopc"; // push.alertsState
@@ -423,7 +426,7 @@ function appSection(g, a, now) {
     saidOnce.add(why);
     sec.append(el("p", "app-hint", hint));
   }
-  if (a.state === "token") sec.append(el("p", "app-hint", `${g.name} answers, but no longer knows this device. On ${g.name}, open ${APP_NAMES[a.app] || "the app"}'s Settings, Pair a phone, then tap Pair again here.`));
+  if (a.state === "token") sec.append(el("p", "app-hint", `${g.name} answers, but no longer knows this device. On ${g.name}, open ${APP_NAMES[a.app] || "the app"}'s Settings, look for phone alerts, then Pair a phone. After that, tap Pair again here.`));
   if (a === g.apps.find((x) => otherKeys.has(x.key))) sec.append(el("p", "app-hint warn", setup.keyWarning(g.name))); // (once for the PC)
   if (a.state === "token") sec.append(addButton("Pair again", "btn small ghost fit"));
   for (const r of a.rows) {
@@ -439,10 +442,14 @@ function quefixNow(key, q, now) {
   const l = live.get(key) || {};
   // A PC that doesn't answer can't say its time either: what is kept from before goes by the clocks as they are.
   const off = l.off ?? (l.error ? clockOff(null, now, now, q.scannedAt) : null);
-  return quefixState(q, { answers: isFresh(l) && !l.error, off, gaps: l.gaps, now });
+  const failing = !!l.status && l.status.tasks.some((t) => t.id === QUEFIX_TASK && t.needsYou);
+  return quefixState(q, { answers: isFresh(l) && !l.error, off, gaps: l.gaps, now, failing });
 }
 
-// What is old is grey: a colour is for what is so now.
+// What its colours go by.
+const stands = (st) => (st.live ? "live" : st.waiting ? "waiting" : "old");
+
+// What is old is grey: a colour is for what is so now. (A reading that waits for the next scan has plain pills, and is not greyed.)
 // `jump`: on QueFix's own page each one is a button to the part it speaks of (setupQuefix).
 function quefixPills(q, old, jump = false) {
   return quefixTags(q).map((t) => {
@@ -462,10 +469,11 @@ function quefixRow(a, now) {
   const why = a.state === "ok" && a.qfTask && a.qfTask.task.needsYou ? a.qfTask.task.reason || "It needs you" : "";
   const old = a.state !== "ok" || (!!st && st.old);
   const look = why || (q && q.order === "out") ? "bad" : q && q.nearCount ? "near" : "ok";
-  const row = el("div", `quefix-row${old ? " stale" : ""}${why ? " needs-row" : look === "bad" ? " warn-row" : look === "near" ? " near-row" : ""}`);
+  const waits = !why && !!st && st.waiting;
+  const row = el("div", `quefix-row${old ? " stale" : ""}${why ? " needs-row" : waits ? "" : look === "bad" ? " warn-row" : look === "near" ? " near-row" : ""}`);
   row.dataset.qf = a.key;
   rowButton(row);
-  const mark = el("span", `qf-mark ${look}`, look === "bad" ? "!" : null);
+  const mark = el("span", `qf-mark ${waits ? "waits" : look}`, look === "bad" ? "!" : null);
   if (look !== "bad") mark.append(svg(look === "near" ? UP : q && q.order === "in" ? CHECK : QUEUE));
   mark.setAttribute("aria-hidden", "true");
   const txt = el("div", "qf-text"), tags = el("div", "qf-tags");
@@ -473,8 +481,8 @@ function quefixRow(a, now) {
   const ago = el("span", "qf-ago", q ? st.text.replace(/^Live · /, "") : "No scan has ended yet");
   if (q) {
     ago.dataset.scanned = a.key;
-    ago.dataset.live = String(st.live);
-    tags.append(...quefixPills(q, old));
+    ago.dataset.stands = stands(st);
+    tags.append(...quefixPills(q, old || waits));
   }
   tags.append(ago);
   txt.append(el("span", "qf-line", line), tags);
@@ -540,8 +548,10 @@ function clearAllDrops() {
 
 // The cleared warnings whose PC answered since (or was removed) are forgotten, so its next drop shows again.
 function pruneCleared() {
-  const keep = keepCleared(cleared, entries());
-  if (Object.keys(keep).length !== Object.keys(cleared).length) {
+  const all = entries(), keep = keepCleared(cleared, all);
+  // One whose runs ended, as alerts said, didn't stop in the middle of them: no warning to begin with.
+  for (const e of all) if (e.error === "offline" && keep[e.key] == null && endedSince(e, state.pcs.find((p) => p.key === e.key).pc, alertsKept)) keep[e.key] = e.okAt;
+  if (JSON.stringify(keep) !== JSON.stringify(cleared)) {
     cleared = keep;
     store.saveCleared(cleared);
   }
@@ -779,7 +789,7 @@ function tick() {
   for (const n of document.querySelectorAll("#list [data-scanned]")) {
     const q = live.get(n.dataset.scanned)?.status?.quefix, st = q && quefixNow(n.dataset.scanned, q, now);
     if (!st) continue;
-    if (String(st.live) !== n.dataset.live) turned = true; // its colours change too
+    if (stands(st) !== n.dataset.stands) turned = true; // its colours change too
     setText(n, st.text.replace(/^Live · /, ""));
   }
   if (turned && !$("home").hidden) return renderList(); // (and tick runs again)
@@ -837,8 +847,8 @@ function quefixWhy(pc, l, st) {
   if (l.error) return { text: doubtText(l.error === "token" ? "token" : "error", pc)[0], warn: true };
   if (!isFresh(l)) return { text: `Checking with ${device}…` };
   if (task && task.needsYou) return { text: task.reason || "QueFix needs you on the PC.", warn: true };
-  if (!st || st.live || !st.old) return null; // (a scan made by hand: its age says it all)
-  return { text: `Live is on in TabGod, but ${device} has no newer reading.` };
+  const text = st ? quefixWaits(l.status.quefix, st, device) : "";
+  return text ? { text } : null;
 }
 
 function quefixName(r) {
@@ -935,10 +945,10 @@ function renderQuefix() {
     patchKeyed($("detail-body"), [side]);
     return;
   }
-  const old = st.old ? " old" : "";
+  const old = st.old ? " old" : st.waiting ? " waits" : "";
   const top = add("top", el("div", "qf-top"));
   const tags = el("div", "detail-meta");
-  tags.append(...quefixPills(q, st.old, true));
+  tags.append(...quefixPills(q, st.old || st.waiting, true));
   top.append(el("h2", "detail-task", "QueFix"), tags, el("p", "muted", quefixSum(q)));
   note();
 
@@ -1087,7 +1097,8 @@ function drawDetail() {
   const how = buildGroups(entries().filter((e) => e.key === pc.key), now, cleared)[0].apps[0].state;
   const silent = how === "dropped" || how === "offline";
   const doubt = silent || how === "token" || (how !== "ok" && !t.needsYou);
-  const pill = doubt ? el("span", `pill ${CHIP[how]}`.trim(), GROUP_LABELS[how])
+  const shown = silent && awayHere(pc) ? "offline" : how; // (this device's own connection: not a word about the PC)
+  const pill = doubt ? el("span", `pill ${CHIP[shown]}`.trim(), silent && reachWhy.get(pc.key) === "slow" ? "No status" : GROUP_LABELS[shown])
     : el("span", t.needsYou ? "pill red" : t.running ? "pill on" : "pill", taskState(t));
   const name = el("h2", "detail-task", t.name);
   const upd = el("span", l.error ? "updated warn" : "updated", silent && l.okAt ? `Last seen ${agoText(now - l.okAt)}` : l.error ? troubleText(l, device, now)
@@ -1173,16 +1184,21 @@ function inParts(...parts) {
   });
 }
 
+// Whether a PC gives no answer because this device is offline or its Tailscale off: nothing is known of the PC then.
+const awayHere = (pc) => ["network", "tailscale"].includes(reachWhy.get(pc.key));
+
 // What a run's page says while its PC gives no fresh answer (state: buildGroups), and what to do about it.
 function doubtText(how, pc, t) {
   const device = pcName(pc), app = APP_NAMES[pc.app] || "the app";
-  if (how === "token") return [`${device} answers, but no longer knows this device. On ${device}, open ${app}'s Settings, Pair a phone, then tap Pair again on the list here.`];
+  if (how === "token") return [`${device} answers, but no longer knows this device. On ${device}, open ${app}'s Settings, look for phone alerts, then Pair a phone. After that, tap Pair again on the list here.`];
   if (how === "error") return [`${app} on ${device} answered with an error. If this stays, restart it there.`];
   if (how === "connecting") return [`Checking with ${device}…`];
   const why = reachWhy.get(pc.key);
-  const mid = how === "dropped" && (t.running || t.needsYou) && why !== "network" && why !== "tailscale"; // (off here: nothing is known of the PC)
-  return [mid ? `${device} stopped answering in the middle of this run. Below is what it said last.`
-    : `No answer from ${device}. Below is what it said last.`, setup.reachHint(why, { device, app: pc.app, here: hereWords() })];
+  const mid = how === "dropped" && (t.running || t.needsYou) && !awayHere(pc);
+  const who = why === "app" ? `${APP_NAMES[pc.app] || "The app"} on ${device}` : device; // (the PC itself answers)
+  return [why === "slow" ? `No fresh status from ${app} on ${device}. This is what it said last.`
+    : mid ? `${who} stopped answering in the middle of this run. This is what it said last.`
+    : `No answer from ${who}. This is what it said last.`, setup.reachHint(why, { device, app: pc.app, here: hereWords() })];
 }
 
 function openDetail(key, taskId, view = "task", push = true, back = false) {
@@ -1470,12 +1486,19 @@ function renderAlertList(list) {
   if (read) scrollTo(0, document.documentElement.scrollHeight - read);
 }
 
+let alertsKept = []; // the alerts on this device, as they were last read
 async function unreadDot() {
   showUnread(await alerts.listAlerts());
 }
 
+// What came since: the list, if it is open, and the bell's dot.
+const readAlerts = () => (alertOf === "" ? fillAlertList() : unreadDot());
+
 // The bell's dot: alerts that came since the list was last looked at and haven't been opened.
 function showUnread(list) {
+  const isNew = list.length !== alertsKept.length || list[0]?.id !== alertsKept[0]?.id;
+  alertsKept = list;
+  if (isNew) renderList(); // (an alert can say that a run is over: pruneCleared)
   const seen = store.loadAlertsSeen();
   const n = list.filter((r) => !r.read && alerts.orderOf(r) > seen).length;
   $("alerts-unread").hidden = !n;
@@ -1877,7 +1900,7 @@ function checkReach() {
   if (!failed.length) {
     if (reachWhy.size) {
       reachWhy = new Map();
-      renderList();
+      drawReach();
     }
     return null;
   }
@@ -1900,7 +1923,7 @@ function checkReach() {
       return { key: p.key, pc: machineOf(p) || pcName(p), ok: l.error !== "offline", hello: hello.has(p.key) ? hello.get(p.key) : null };
     });
     reachWhy = setup.reachCauses({ online, apps });
-    renderList();
+    drawReach();
   })().finally(() => {
     reaching = null;
     if (reachAgain) {
@@ -1909,6 +1932,13 @@ function checkReach() {
     }
   });
   return reaching;
+}
+
+// Why PCs are silent has changed: every screen that says so.
+function drawReach() {
+  renderList();
+  if (detailOf) renderDetail();
+  redrawAlert();
 }
 
 function startPolling() {
@@ -2571,7 +2601,7 @@ function alertStep(st) {
     box.append(el("p", "alert-note", "Alerts only work in the Home Screen app. It keeps its own list of PCs, apart from Safari's."));
     return box;
   }
-  const failed = "Alerts didn't turn on. Try again. If it keeps failing, remove the app from the Home Screen, add it again and pair once more.";
+  const failed = setup.alertsFailed(onHomeScreen() && device !== "This device");
   if (st === "off" && turnOnAgain()) {
     // Alerts were on, and the alert key moved: one line and a button that subscribes again inside the tap.
     box.classList.add("again");
@@ -2590,7 +2620,7 @@ function alertStep(st) {
   }
   if (st === "off") {
     title.textContent = "Turn on alerts";
-    box.append(el("p", "alert-text", "Get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run."));
+    box.append(el("p", "alert-text", "Get an alert when a PC needs you, a run finishes or stops, a profile gets near the front of its queue, or a PC goes quiet mid-run."));
     if (alertError) box.append(el("p", "alert-error", failed));
     const b = button("Turn on alerts", "btn wide big", () => turnOnAlerts(b));
     box.append(b);
@@ -2610,7 +2640,7 @@ function alertStep(st) {
   }
   if (st === "none") {
     title.textContent = "No alerts in this browser";
-    box.append(el("p", "alert-text", "This browser can't get alerts. On an iPhone or iPad, open this page in Safari and add it to the Home Screen."));
+    box.append(el("p", "alert-text", setup.NO_ALERTS));
     return box;
   }
   return null;
@@ -2666,7 +2696,7 @@ async function openAdd(push = true, back = false) {
   leavePairing();
   $("add-tip").hidden = supported !== "install";
   addStep("scan-step");
-  $("scan-note").textContent = "Point the camera at the QR code in Sign Me Up, TabGod or AnyPhone: Settings, Pair a phone.";
+  $("scan-note").textContent = "Point the camera at the app’s QR code on the PC. In its Settings, look for phone alerts, then Pair a phone.";
   await startCamera();
 }
 
@@ -2923,7 +2953,7 @@ function renderAlertSettings() {
     stuck: "Alerts can't be checked", checking: "Checking alerts…",
   };
   st.textContent = words[alertsNow] || "Alerts are off";
-  let note = "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.";
+  let note = "You get an alert when a PC needs you, a run finishes or stops, a profile gets near the front of its queue, or a PC goes quiet mid-run.";
   if (alertsNow === "off" || alertsNow === "stuck") btn.hidden = false;
   // Checking looks as "on" does, which it nearly always turns out to be: nothing moves then. Its buttons wait.
   const checking = alertsNow === "checking";
@@ -2948,7 +2978,7 @@ function renderAlertSettings() {
   const lost = alertsNow === "on" && alertsLost();
   if (lost) {
     st.textContent = "Alerts don't arrive";
-    lines.push(state.lost.again ? setup.lostAgain(matchMedia("(display-mode: standalone)").matches || navigator.standalone === true) : setup.LOST);
+    lines.push(state.lost.again ? setup.lostAgain(onHomeScreen() && hereWords() !== "this device") : setup.LOST);
   }
   $("repair-btn").classList.toggle("ghost", !lost || !!state.lost.again); // the main button when it is the way on
   if (alertsNow === "on" || checking) {
@@ -3126,7 +3156,7 @@ async function removePc(pc, btn) {
   refreshAlerts();
   if (fault) {
     tell(fault.kind === "offline" ? `${name} couldn't be reached` : `${APP_NAMES[pc.app]} on ${name} had a problem`,
-      `It's gone from this device. Its alerts stop once ${fault.kind === "offline" ? "that PC answers again" : "it works again"} while Let Me Know is open.`);
+      `${APP_NAMES[pc.app]} on it is gone from this device. Its alerts stop once ${fault.kind === "offline" ? "that PC answers again" : "it works again"} while Let Me Know is open.`);
   }
 }
 
@@ -3332,8 +3362,7 @@ function setupWorker() {
       if (Number(d.at)) noteArrival(Number(d.at));
       if (d.kind === "test") testCame?.(d);
       needsKept = ""; // the worker has counted this one: the app's own count goes over it
-      if (alertOf === "") fillAlertList(); // the list is open: show the new one
-      else unreadDot();
+      readAlerts();
       if (state.pcs.length) refresh(true);
     } else if (d.type === "address") {
       syncAlerts({ again: true }); // the browser changed this device's push address
@@ -3352,6 +3381,7 @@ function lookForUpdate() {
 function onOpen() {
   adoptSaved();
   for (const l of live.values()) l.offAt = 0; // a clock can have been set while nobody looked
+  readAlerts(); // the worker's word of one that came meanwhile can get lost
   render(); // answers from before a long sleep are old now (isFresh)
   if (!$("add").hidden && !$("scan-step").hidden && !scanner) startCamera();
   if (state.pcs.length) startPolling();

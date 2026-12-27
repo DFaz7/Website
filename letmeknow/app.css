@@ -21,6 +21,7 @@
   --amber: #ffb547;
   --amber-soft: rgba(255, 181, 71, .14);
   --tile: #20232a;
+  --faded: #3a3e48; /* an edge whose colour of now is gone */
   --track: #2a2d35;
   --smu: #7aa5ff;
   --smu-soft: rgba(122, 165, 255, .16);
@@ -86,6 +87,7 @@
   --amber: #944b00;
   --amber-soft: rgba(148, 75, 0, .1);
   --tile: #f1f1f5;
+  --faded: #c3c4cc;
   --track: #e6e6ec;
   --smu: #2459d6;
   --smu-soft: rgba(36, 89, 214, .1);
@@ -99,6 +101,7 @@
 }
 
 * { box-sizing: border-box; }
+::selection { background: var(--accent-strong); color: var(--on-accent); }
 /* The screen slide moves a screen 28 px sideways for a moment: the page itself never grows wider for it (a phone
    would zoom the whole page out to fit) */
 html { -webkit-text-size-adjust: 100%; background: var(--bg); overflow-x: hidden; }
@@ -206,7 +209,7 @@ svg { display: block; }
 /* (where the name and the state don't fit on one line, the state goes under the name, at the left) */
 .pc-name { flex: 1 1 auto; max-width: 100%; min-width: 0; margin: 0 0 -.15em; padding-bottom: .15em; font-size: var(--t20); font-weight: 700; letter-spacing: -.015em; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; } /* (the bottom of a g needs the room below the line, or it is cut) */
 
-.app-sec { border-top: 1px solid var(--line); padding: var(--s12) var(--pad); display: grid; gap: var(--s8); }
+.app-sec { border-top: 1px solid var(--line); padding: var(--s12) var(--pad); display: grid; align-content: start; gap: var(--s8); } /* (start: beside a taller app its lines stay at the top) */
 .app-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s8) var(--s8); min-height: 28px; }
 .app-note { flex: 1 1 150px; min-width: 0; font-size: var(--t15); color: var(--muted); line-height: 1.35; }
 .app-note.warn { color: var(--amber); font-weight: 500; }
@@ -285,6 +288,7 @@ svg { display: block; }
 .qf-mark svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .qf-mark.ok { background: var(--green-soft); color: var(--green); }
 .qf-mark.bad { background: var(--amber-soft); color: var(--amber); }
+.qf-mark.waits { background: var(--tile); color: var(--muted); }
 .qf-mark.near { background: var(--green); color: var(--on-green); }
 .quefix-row.near-row { box-shadow: inset 0 0 0 1px var(--green-soft); }
 .qf-text { flex: 1; min-width: 0; display: grid; gap: var(--s4); }
@@ -298,7 +302,8 @@ svg { display: block; }
 /* QueFix's own page. First what it comes down to, then who is near the front, in the largest type there is */
 .qf-top { display: grid; gap: var(--s8); padding: var(--s4) var(--s4) 0; }
 .qf-note { margin: 0; padding: var(--s12) var(--s16); border-radius: var(--r12); background: var(--tile); color: var(--muted); font-size: var(--t15); font-weight: 500; line-height: 1.4; }
-.qf-note.warn { background: var(--amber-soft); color: var(--amber); }
+[data-theme="light"] .qf-note { background: var(--track); } /* (--tile is the page's own colour there) */
+.qf-note.warn, [data-theme="light"] .qf-note.warn { background: var(--amber-soft); color: var(--amber); }
 .qf-front, .qf-pairs { padding: 0 var(--pad); }
 .qf-list { overflow: hidden; }
 .qf-top .detail-meta { gap: 0 var(--s12); min-height: 44px; margin: calc(-1 * var(--s8)) 0; }
@@ -335,7 +340,8 @@ svg { display: block; }
 .qf-q { color: var(--amber); font-weight: 700; }
 /* No longer live: grey, as nothing here is known to be so now */
 .old .qf-name, .old .qf-pos, .old .qf-pair, .old .qf-q { color: var(--muted); }
-.old .qf-item.near, .old .qf-item.bad { box-shadow: inset 4px 0 0 var(--line); }
+.old .qf-item.near, .old .qf-item.bad, .waits .qf-item.near, .waits .qf-item.bad { box-shadow: inset 4px 0 0 var(--faded); }
+.waits .near:not(.unsure) .qf-pos, .waits .qf-pair { color: inherit; } /* (as read, without the colour of now) */
 
 .app-badge {
   flex: none; display: inline-flex; align-items: center; gap: var(--s4); height: 26px; padding: 0 var(--s8) 0 var(--s8);
@@ -588,6 +594,7 @@ svg { display: block; }
 .dlg-head { display: flex; align-items: center; gap: var(--s16); flex: none; }
 .dlg-head img { flex: none; border-radius: var(--r12); }
 .dlg-sub { margin: 0; font-size: var(--t13); color: var(--muted); }
+#whatsnew-more { margin-top: var(--s8); }
 .dlg-text { margin: 0; font-size: var(--t15); line-height: 1.45; overflow-wrap: anywhere; }
 /* Only the text scrolls: the button stays in sight on a phone held sideways */
 /* A shade at the bottom edge while there is more to read: it lies still, and the end of the text covers it */

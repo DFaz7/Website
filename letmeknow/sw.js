@@ -1,6 +1,6 @@
 // Let Me Know service worker: the app shell offline, updates, and alerts.
 // VERSION must match app.js; a change here is what makes phones pick up a new version.
-const VERSION = "2.8.0";
+const VERSION = "2.8.1";
 const CACHE = `lmk-${VERSION}`;
 const LOCAL = ["localhost", "127.0.0.1"].includes(self.location.hostname);
 const SHELL = [
@@ -33,25 +33,25 @@ const SHELL = [
 const LAZY = ["vendor/jsqr.js"];
 // The fingerprint of each of them in this version, written by dev/stamp.mjs.
 const SUMS = {
-  "./": "b5d2780e6e918006",
-  "index.html": "b5d2780e6e918006",
-  "app.css": "6cd647e0ec7de98f",
-  "app.js": "0d1cef29065b32c6",
+  "./": "91182b9e7d505bdd",
+  "index.html": "91182b9e7d505bdd",
+  "app.css": "d1f2299108bdae92",
+  "app.js": "d25f10d730a9a46f",
   "theme.js": "e89ca3abdea88f10",
   "lib/alerts.mjs": "eda9b3a3c26b4e57",
   "lib/answer.mjs": "2d431344a2b41f5f",
   "lib/api.mjs": "8e57a3abfcfe2766",
   "lib/nav.mjs": "eb70424320c534ce",
-  "lib/network.mjs": "a9c471f1ef449a32",
+  "lib/network.mjs": "f8969c536e9b82d5",
   "lib/patch.mjs": "5fbb25565ecd208e",
   "lib/push.mjs": "2907777cd5b5298f",
   "lib/scan.mjs": "b7a538cf308586d3",
-  "lib/setup.mjs": "72fd8b5dee15c13e",
-  "lib/status.mjs": "9a8fa6fe3e122663",
+  "lib/setup.mjs": "4543e5e9b9d49cc3",
+  "lib/status.mjs": "1fe144c3fc7f679f",
   "lib/store.mjs": "85e658c3f910d3c9",
   "lib/tokens.mjs": "30585beb93bfd5fd",
   "lib/updating.mjs": "4249400da19a4ba1",
-  "lib/whatsnew.mjs": "fd4c4b1cbcf8e031",
+  "lib/whatsnew.mjs": "cc03ddcaa433c336",
   "manifest.webmanifest": "f36d04adf78d4b3e",
   "icons/icon.svg": "e91bade13658f218",
   "icons/icon-192.png": "0916829e8afe6f7a",
@@ -158,6 +158,10 @@ const APP = { smu: "Sign Me Up", tabgod: "TabGod", anyphone: "AnyPhone" };
 // A needs_you the PC can take an answer to shows these as the alert's buttons (where the browser shows buttons:
 // not on iPhone or iPad, where the app's own page for that alert has them). The same words as lib/answer.mjs.
 const ANSWER_LABELS = { skip: "Skip this person", do_it: "I'll do it", retry: "Retry" };
+// A notification shows two buttons at most on Android: in the order of the app's own pages (lib/answer.mjs ORDER), so that it
+// is the step that can't be undone that is left to the alert's page.
+const ANSWER_ORDER = ["do_it", "retry", "skip"];
+const answerActions = (answers) => ANSWER_ORDER.filter((a) => answers.includes(a)).map((a) => ({ action: a, title: ANSWER_LABELS[a] }));
 
 // The same second guard as the app's own (lib/status.mjs scrub): email and IP addresses never reach the screen.
 function scrub(s) {
@@ -242,7 +246,7 @@ function notice(p) {
   if (Number.isFinite(at)) options.timestamp = options.data.at = at;
   const answers = Array.isArray(p.answers) ? [...new Set(p.answers)].filter((a) => ANSWER_LABELS[a]) : [];
   if (p.kind === "needs_you" && task && typeof p.question === "string" && /^q_[0-9A-Za-z_-]{4,40}$/.test(p.question) && answers.length) {
-    options.actions = answers.map((a) => ({ action: a, title: ANSWER_LABELS[a] })); // the browser shows as many as it can
+    options.actions = answerActions(answers); // the browser shows as many as it can
     options.data.question = p.question;
     options.data.answers = answers;
   }
@@ -410,7 +414,7 @@ async function showAlert(n, known) {
     else {
       const again = { body: other.body, tag, icon: n.options.icon, badge: n.options.badge, data: other.data, ...quiet };
       if (other.data.at) again.timestamp = other.data.at;
-      if (other.data.answers) again.actions = other.data.answers.map((a) => ({ action: a, title: ANSWER_LABELS[a] }));
+      if (other.data.answers) again.actions = answerActions(other.data.answers);
       await show(other.title, again);
     }
     return false;

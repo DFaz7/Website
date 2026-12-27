@@ -214,7 +214,7 @@ export function missedLines(missed = []) {
   const names = (all) => nameList(all.length > 4 ? [...all.slice(0, 3), `${all.length - 3} more`] : all);
   const out = [];
   const own = of("own"), full = of("full"), hidden = of("hidden");
-  if (own.length) out.push(`Not added: ${names(own)}. This device was removed there, or it uses another Tailscale account than that PC. To add it, open the app's Settings on the PC, tap Pair a phone, then Add a PC here.`);
+  if (own.length) out.push(`Not added: ${names(own)}. This device was removed there, or it uses another Tailscale account than that PC. To add it, open the app's Settings on the PC, look for phone alerts, then Pair a phone. Here, tap Add a PC.`);
   if (full.length) out.push(`Not added: ${names(full)}. The list of phones there is full. Remove one in the app's Settings on the PC, and this device is added by itself.`);
   if (hidden.length) out.push(`Hidden on this device: ${names(hidden)}. To bring ${hidden.length === 1 ? "it" : "them"} back, open Settings here and tap Show again.`);
   return out;
