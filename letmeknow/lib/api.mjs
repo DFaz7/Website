@@ -17,6 +17,7 @@ async function call(base, path, { method = "GET", token = "", body, ms = 7000 } 
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res;
+  let data = null;
   try {
     res = await fetch(base + path, {
       method,
@@ -27,16 +28,15 @@ async function call(base, path, { method = "GET", token = "", body, ms = 7000 } 
       credentials: "omit",
       mode: "cors",
     });
+    // Inside the time limit too: a connection lost while the answer is being read would otherwise wait for ever.
+    data = await res.json().catch((e) => {
+      if (e instanceof SyntaxError) return null; // an answer that isn't JSON: its status still counts
+      throw e;
+    });
   } catch {
     throw new ApiError("offline");
   } finally {
     clearTimeout(timer);
-  }
-  let data = null;
-  try {
-    data = await res.json();
-  } catch {
-    data = null;
   }
   if (res.ok) return data || {};
   const err = data && data.error;
@@ -68,7 +68,8 @@ export const setMe = (pc, body) => call(pc.url, "/v1/devices/me", { method: "PUT
 export const devices = (pc) => call(pc.url, "/v1/devices", { token: pc.token });
 export const removeDevice = (pc, id) =>
   call(pc.url, `/v1/devices/${encodeURIComponent(id)}`, { method: "DELETE", token: pc.token });
-export const testPush = (pc) => call(pc.url, "/v1/devices/me/test", { method: "POST", token: pc.token, body: {} });
+// The PC waits up to 30 s for the alert service before it says how it went.
+export const testPush = (pc) => call(pc.url, "/v1/devices/me/test", { method: "POST", token: pc.token, body: {}, ms: 40_000 });
 // The PC may take a few seconds to act on it (it waits for its own window), so this one gets longer.
 export const answer = (pc, question, ans) =>
   call(pc.url, "/v1/answer", { method: "POST", token: pc.token, body: { question, answer: ans }, ms: 20000 });

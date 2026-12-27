@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Let Me Know</title>
-<meta name="description" content="Your SMU, TabGod and AnyPhone status on each PC, with an alert when you're needed.">
+<meta name="description" content="Your Sign Me Up, TabGod and AnyPhone status on each PC, with an alert when you're needed.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0c0f">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -23,37 +23,48 @@
 </head>
 <body>
 <div id="update" class="update" role="status" hidden>
-  <span>A new version is ready.</span>
+  <span id="update-text">A new version is ready.</span>
   <button type="button" class="btn small light" id="update-btn">Update</button>
 </div>
-<div id="updating" class="updating" role="alertdialog" aria-modal="true" aria-labelledby="updating-title" aria-describedby="updating-status" hidden>
-  <div class="updating-card">
-    <div class="updating-head">
-      <img class="updating-icon" src="icons/icon-192.png" alt="" width="48" height="48">
-      <div>
-        <h2 id="updating-title">Updating Let Me Know</h2>
-        <p class="updating-version" id="updating-version" hidden></p>
-      </div>
+<dialog id="updating" class="dlg" role="alertdialog" aria-labelledby="updating-title" aria-describedby="updating-foot">
+  <div class="dlg-head">
+    <img src="icons/icon.svg" alt="" width="48" height="48">
+    <div>
+      <h2 id="updating-title">Updating Let Me Know</h2>
+      <p class="dlg-sub" id="updating-version" hidden></p>
     </div>
-    <p class="updating-status" id="updating-status" aria-live="polite">Installing the update&hellip;</p>
-    <div class="updating-bar" aria-hidden="true"><span></span></div>
-    <p class="updating-foot">Let Me Know opens again by itself.</p>
   </div>
-</div>
-<div id="whatsnew" class="whatsnew" role="dialog" aria-labelledby="whatsnew-title" hidden>
-  <div class="whatsnew-card">
-    <div class="whatsnew-head">
-      <img class="whatsnew-icon" src="icons/icon-192.png" alt="" width="40" height="40">
-      <div>
-        <h2 id="whatsnew-title">What&rsquo;s new in Let Me Know</h2>
-        <p class="whatsnew-version" id="whatsnew-version"></p>
-      </div>
+  <p class="dlg-text" id="updating-status">Getting the new version&hellip;</p>
+  <p id="updating-said" class="sr-only" aria-live="polite"></p>
+  <div class="updating-bar" id="updating-bar" role="progressbar" aria-label="Update progress" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+  <p class="dlg-sub" id="updating-foot">Let Me Know opens again by itself.</p>
+  <div class="dlg-foot" id="updating-actions" hidden>
+    <button type="button" class="btn small ghost" id="updating-close">Close</button>
+    <button type="button" class="btn small" id="updating-retry">Try again</button>
+  </div>
+</dialog>
+<dialog id="whatsnew" class="dlg" aria-labelledby="whatsnew-title">
+  <div class="dlg-head">
+    <img src="icons/icon.svg" alt="" width="48" height="48">
+    <div>
+      <h2 id="whatsnew-title">What&rsquo;s new in Let Me Know</h2>
+      <p class="dlg-sub" id="whatsnew-version"></p>
     </div>
-    <ul class="whatsnew-list" id="whatsnew-list"></ul>
-    <p class="whatsnew-more" id="whatsnew-more" hidden></p>
-    <div class="whatsnew-foot"><button type="button" class="btn" id="whatsnew-ok">Got it</button></div>
   </div>
-</div>
+  <div class="dlg-scroll">
+    <div class="whatsnew-list" id="whatsnew-list"></div>
+    <p class="dlg-sub" id="whatsnew-more" hidden></p>
+  </div>
+  <div class="dlg-foot"><button type="button" class="btn small" id="whatsnew-ok">Got it</button></div>
+</dialog>
+<dialog id="ask" class="dlg" role="alertdialog" aria-labelledby="ask-title" aria-describedby="ask-text">
+  <h2 id="ask-title"></h2>
+  <p class="dlg-text" id="ask-text"></p>
+  <div class="dlg-foot">
+    <button type="button" class="btn small ghost" id="ask-no">Cancel</button>
+    <button type="button" class="btn small" id="ask-yes">OK</button>
+  </div>
+</dialog>
 <p id="announce" class="sr-only" aria-live="polite"></p>
 
 <main id="home" class="view home">
@@ -64,7 +75,7 @@
     </div>
     <div class="top-actions">
       <button type="button" class="icon-btn" id="open-alerts" aria-label="Recent alerts">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 1 1 12 0c0 4.5 1.8 6.3 2.5 7H3.5C4.2 15.3 6 13.5 6 9z"/><path d="M10 19.5a2 2 0 0 0 4 0"/></svg>
         <span class="dot" id="alerts-unread" hidden></span>
       </button>
       <button type="button" class="icon-btn" id="open-add" aria-label="Add a PC">
@@ -76,16 +87,22 @@
     </div>
   </header>
   <div class="pull" id="pull" aria-hidden="true"><span class="spinner"></span></div>
+  <p id="conn-note" class="conn-note" role="status" hidden></p>
   <div id="alert-step" class="alert-slot" hidden></div>
   <p id="net-note" class="net-note" role="status" hidden></p>
+  <details id="owed" class="owed" hidden>
+    <summary><span id="owed-text"></span><span class="why-more">Why?</span></summary>
+    <p id="owed-why"></p>
+  </details>
   <div id="drops" class="drops" hidden>
     <span id="drops-text"></span>
     <button type="button" class="btn small ghost" id="drops-clear">Clear all</button>
   </div>
   <div id="list" class="list"></div>
+  <div id="net-missed" class="net-missed" hidden></div>
 </main>
 
-<section id="add" class="view sheet" hidden aria-labelledby="add-title">
+<section id="add" class="view sheet narrow" hidden aria-labelledby="add-title">
   <header class="bar">
     <button type="button" class="link" data-close>Cancel</button>
     <h2 id="add-title">Add a PC</h2>
@@ -93,20 +110,21 @@
   </header>
   <div class="sheet-body">
     <p class="tip" id="add-tip" hidden>Add Let Me Know to your Home Screen first and pair from there: the Home Screen app keeps its own list, and only it gets alerts.</p>
+    <p class="msg" id="add-msg" role="alert" hidden></p>
     <div id="scan-step" class="step">
       <div class="scan-box">
         <video id="scan-video" playsinline muted></video>
         <div class="scan-frame" aria-hidden="true"></div>
-        <p class="scan-note" id="scan-note" aria-live="polite">Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone.</p>
+        <p class="scan-note" id="scan-note" aria-live="polite">Point the camera at the QR code in Sign Me Up, TabGod or AnyPhone: Settings, Pair a phone.</p>
       </div>
-      <button type="button" class="btn ghost wide" id="show-type">Type the address and code instead</button>
+      <button type="button" class="btn ghost wide" id="show-type">Type it instead</button>
     </div>
     <form id="type-form" class="card form step" hidden autocomplete="off" novalidate>
       <p class="muted" id="type-note">Type the address and code shown under the QR code on the PC.</p>
       <label for="f-address">PC address</label>
-      <input id="f-address" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="my-pc.tail1234.ts.net" required>
+      <input id="f-address" inputmode="url" enterkeyhint="next" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="my-pc.tail1234.ts.net" aria-describedby="add-msg" required>
       <label for="f-code">Code</label>
-      <input id="f-code" class="code-input" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="K7Q2-9XMP" maxlength="9" required>
+      <input id="f-code" class="code-input" enterkeyhint="go" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="K7Q2-9XMP" maxlength="9" aria-describedby="add-msg" required>
       <button type="submit" class="btn wide big" id="pair-btn">Pair</button>
       <p class="foot-note">Pairing also turns on alerts for this device.</p>
     </form>
@@ -114,7 +132,7 @@
       <p class="muted">Found this PC:</p>
       <div class="confirm-who" id="confirm-who"></div>
       <button type="button" class="btn wide big" id="confirm-btn">Pair</button>
-      <p class="foot-note">Pairing also turns on alerts for this device.</p>
+      <p class="foot-note" id="confirm-foot">Pairing also turns on alerts for this device.</p>
       <button type="button" class="link" id="rescan-btn">Scan another code</button>
     </div>
     <div id="done-step" class="step done" hidden>
@@ -126,20 +144,20 @@
       <div id="done-alerts" class="done-alerts"></div>
       <button type="button" class="btn wide big" id="done-btn">Done</button>
     </div>
-    <p class="msg" id="add-msg" role="alert" hidden></p>
   </div>
 </section>
 
 <section id="settings" class="view sheet" hidden aria-labelledby="settings-title">
   <header class="bar">
-    <span class="bar-gap"></span>
+    <button type="button" class="link back" data-close><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button>
     <h2 id="settings-title">Settings</h2>
-    <button type="button" class="link strong" data-close>Done</button>
+    <span class="bar-gap"></span>
   </header>
   <div class="sheet-body">
+    <div class="part">
     <h3 class="group">This device</h3>
     <div class="card">
-      <label class="row-input">Name<input id="device-name" maxlength="40" autocomplete="off" spellcheck="false"></label>
+      <label class="row-input">Name<input id="device-name" maxlength="40" enterkeyhint="done" autocomplete="off" spellcheck="false"></label>
     </div>
     <p class="foot">The PCs show this name in their list of paired devices.</p>
 
@@ -147,9 +165,12 @@
     <div class="card">
       <div class="row"><span id="push-state">Alerts are off</span><button type="button" class="btn small" id="push-btn" hidden>Turn on</button></div>
       <div class="row" id="test-row" hidden><span>Send a test alert</span><button type="button" class="btn small ghost" id="test-btn">Send</button></div>
+      <div class="row" id="repair-row" hidden><span>Alerts not arriving?</span><button type="button" class="btn small ghost" id="repair-btn">Repair</button></div>
     </div>
-    <p class="foot" id="push-foot">You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.</p>
+    <p class="foot warn" id="test-msg" role="status" hidden></p>
     <p class="foot warn" id="push-key" hidden></p>
+    <p class="foot" id="push-foot">You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.</p>
+    <p class="foot" id="push-last" hidden></p>
 
     <h3 class="group">Look</h3>
     <div class="card">
@@ -161,23 +182,35 @@
       </div>
     </div>
 
+    </div>
+    <div class="part part-pcs">
     <h3 class="group">Paired PCs</h3>
     <div class="card" id="pc-list"></div>
+    <p class="foot" id="net-why" hidden></p>
     <button type="button" class="btn ghost wide" data-add>Add a PC</button>
     <div id="hidden-apps" hidden>
       <div class="card">
         <div class="row"><span id="hidden-count">Hidden apps</span><button type="button" class="btn small ghost" id="unhide-btn">Show again</button></div>
       </div>
-      <p class="foot">Apps you removed here. Your PCs don't add them back by themselves until you tap Show again.</p>
+      <p class="foot" id="hidden-names"></p>
+      <p class="foot warn" id="hidden-msg" role="status" hidden></p>
     </div>
 
-    <p class="about" id="about"></p>
+    </div>
+    <div class="part">
+    <h3 class="group">About</h3>
+    <div class="card">
+      <div class="row"><span id="about">Let Me Know</span><button type="button" class="btn small ghost" id="show-whatsnew">What&rsquo;s new</button></div>
+      <div class="row"><span>Setup help</span><a class="btn small ghost" data-link="help" target="_blank" rel="noopener" aria-label="Open setup help">Open</a></div>
+      <div class="row"><span>Terms and privacy</span><a class="btn small ghost" data-link="terms" target="_blank" rel="noopener" aria-label="Open terms and privacy">Open</a></div>
+    </div>
+    </div>
   </div>
 </section>
 
 <section id="detail" class="view sheet" hidden aria-labelledby="detail-title">
   <header class="bar">
-    <button type="button" class="link back" id="detail-back" aria-label="Back to the list"><span aria-hidden="true">‹</span> Back</button>
+    <button type="button" class="link back" id="detail-back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button>
     <div class="bar-mid"><h2 id="detail-title">Details</h2><p class="bar-sub" id="detail-sub" hidden></p></div>
     <span class="bar-gap"></span>
   </header>
@@ -186,7 +219,7 @@
 
 <section id="alerts" class="view sheet" hidden aria-labelledby="alerts-title">
   <header class="bar">
-    <button type="button" class="link back" data-close aria-label="Back to the list"><span aria-hidden="true">‹</span> Back</button>
+    <button type="button" class="link back" data-close><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button>
     <div class="bar-mid"><h2 id="alerts-title">Recent alerts</h2></div>
     <button type="button" class="link" id="alerts-clear" hidden>Clear</button>
   </header>
@@ -195,7 +228,7 @@
 
 <section id="alert" class="view sheet" hidden aria-labelledby="alert-title">
   <header class="bar">
-    <button type="button" class="link back" data-close aria-label="Back"><span aria-hidden="true">‹</span> Back</button>
+    <button type="button" class="link back" data-close aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button>
     <div class="bar-mid"><h2 id="alert-title">Alert</h2><p class="bar-sub" id="alert-sub" hidden></p></div>
     <span class="bar-gap"></span>
   </header>
@@ -204,24 +237,20 @@
 
 <template id="empty-tpl">
   <div class="empty card">
-    <img src="icons/icon-192.png" alt="" width="72" height="72">
+    <img src="icons/icon.svg" alt="" width="72" height="72">
     <h2>No PCs yet</h2>
-    <p>See SMU, TabGod and AnyPhone on your PCs here, and get an alert when one needs you.</p>
-    <p class="setup-later" data-install-only>Add Let Me Know to your Home Screen first, as shown above, then set it up there.</p>
+    <p>See Sign Me Up, TabGod and AnyPhone on your PCs here, and get an alert when one needs you.</p>
     <ol class="steps setup-steps" data-setup>
       <li>Install <b>Tailscale</b> on the PC and on this <span data-here>phone</span>.
         <a class="btn small ghost" data-link="tailscale" target="_blank" rel="noopener">Get Tailscale</a></li>
       <li>Sign in to Tailscale with the <b>same account</b> on both and leave it on. In Tailscale's admin console,
         DNS, turn on <b>HTTPS Certificates</b>.
         <a class="btn small ghost" data-link="dns" target="_blank" rel="noopener">Open the admin console</a></li>
-      <li>On the PC, open SMU, TabGod or AnyPhone, then <b>Settings</b>, <b>Pair a phone</b>. Here, tap
+      <li>On the PC, open Sign Me Up, TabGod or AnyPhone, then <b>Settings</b>, <b>Pair a phone</b>. Here, tap
         <b>Add a PC</b> and point the camera at the QR code.</li>
     </ol>
     <button type="button" class="btn wide big" data-add data-setup>Add a PC</button>
-    <p class="setup-note" data-setup data-only="android">On Android, add it to your Home screen: Chrome menu <b>⋮</b>, then <b>Add to Home screen</b>.</p>
-    <p class="setup-note" data-setup data-only="ios">iPhone and iPad run one VPN at a time: keep Tailscale's on.</p>
-    <p class="setup-note" data-setup>Let Me Know refreshes only while it's open. Alerts arrive anyway.</p>
-    <a class="setup-help" data-setup data-link="guide" target="_blank" rel="noopener">Setup help<span>Opens the setup guide, which asks for the downloads password</span></a>
+    <a class="setup-help" data-link="help" target="_blank" rel="noopener">Setup help</a>
   </div>
 </template>
 </body>

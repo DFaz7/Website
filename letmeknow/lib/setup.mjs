@@ -1,20 +1,14 @@
 // First run and "can't reach": what this device needs (Tailscale on it and on each PC, signed in to the same
-// account), where the setup guide is, and why a PC doesn't answer. Pure, so node --test covers it.
+// account), where the help page is, and why a PC doesn't answer. Pure, so node --test covers it.
 import { APP_NAMES } from "./status.mjs";
 
-// The shared setup guide on the downloads site (it asks for the downloads password). Its sections are anchors.
-export const GUIDE = "https://dmf-downloads.dmftrading.workers.dev/start";
-export const GUIDE_PHONE = `${GUIDE}#tailscale-phone`;
+// Let Me Know's setup guide on the downloads site ("Setup help"): what the first-run card leaves out. It asks for the
+// downloads code where that wasn't given yet.
+export const HELP = "https://dmf-downloads.dmftrading.workers.dev/setup/let-me-know";
+export const TERMS = "https://dmf-downloads.dmftrading.workers.dev/terms";
 export const TAILSCALE_DOWNLOAD = "https://tailscale.com/download";
 // Where the owner of a Tailscale network turns on HTTPS certificates (MagicDNS must be on too).
 export const TAILSCALE_DNS = "https://login.tailscale.com/admin/dns";
-
-// Which phone this is, for the install hints: "ios", "android" or "" (anything else).
-export function platformOf(ua = "", touchPoints = 0) {
-  if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1)) return "ios";
-  if (/Android/.test(ua)) return "android";
-  return "";
-}
 
 // Why PCs that didn't answer /v1/status can't be reached, from what else answered. Each failed app gets one of:
 //   "network"   this device has no network at all;
@@ -64,6 +58,17 @@ export function reachHint(cause, { device = "the PC", app = "", here = "this dev
   }
 }
 
+// The line at the top of the list when nothing gets through at all, "" when something does. `causes`: reachCauses'
+// answers for the PCs that failed; `total`: how many apps are paired.
+export function connText({ online = true, causes = [], total = 0, here = "this device" } = {}) {
+  if (!total) return "";
+  if (!online || (causes.length === total && causes.every((c) => c === "network"))) {
+    return `${cap(here)} is offline. Below is what your PCs said last. It carries on by itself once you're back online.`;
+  }
+  if (causes.length === total && causes.every((c) => c === "tailscale")) return reachHint("tailscale", { here });
+  return "";
+}
+
 // A pairing that got no answer from the address: why, from /v1/hello there and the PCs paired before.
 // helloOk: the address answered /v1/hello; othersOk: a PC paired before answers now; others: PCs paired before.
 export function pairReachText({ online = true, helloOk = false, othersOk = false, others = 0, here = "this device" } = {}) {
@@ -72,6 +77,60 @@ export function pairReachText({ online = true, helloOk = false, othersOk = false
   if (othersOk) return "Your other PCs answer, so Tailscale works here. Check the address, and that the PC is on with Tailscale on and the app open.";
   if (others) return `None of your PCs answer, so Tailscale looks off on ${here}. Open the Tailscale app here, turn it on, then try again.`;
   return "Can't reach that PC. Check the address, that Tailscale is on here and on the PC with the same account, and that the PC is on.";
+}
+
+// Why a test alert didn't go out, and the next step: { text }, with `resend` when the PC only lacks this device's
+// address, and `renew` when that address is dead (PROTOCOL.md, POST /v1/devices/me/test). `e`: an ApiError (lib/api.mjs).
+export function testFailed(e, { device = "the PC", app = "" } = {}) {
+  const name = APP_NAMES[app] || "the app";
+  const said = (e && e.data) || {};
+  switch (e && e.kind) {
+    case "offline":
+      return { text: `No test alert: ${device} doesn't answer. Check that it is on, that ${name} is open there and that Tailscale is on, here too. Then try again.` };
+    case "token":
+      return { text: `No test alert: ${device} no longer knows this device. Remove ${name} on ${device} below, then pair it again.` };
+    case "slow":
+      return { text: "No test alert: that was too many in a short time. Wait a minute, then try again." };
+  }
+  if (said.error === "no push") return { text: `No test alert: ${device} didn't have this device's alert address. It is being sent now. Try again in a few seconds.`, resend: true };
+  if (said.error === "push failed") {
+    if (said.status === 404 || said.status === 410) return { text: "No test alert: this device's alert address had run out. A new one is being made. Try again in a few seconds.", renew: true };
+    if (said.status === 401 || said.status === 403) return { text: `No test alert: the alert service refused ${name} on ${device}. Restart ${name} there, then try again.` };
+    return { text: "No test alert: the alert service didn't take it just now. Try again in a few minutes." };
+  }
+  if (e && e.status === 404) return { text: `No test alert: this version of ${name} on ${device} can't send one. Update it there.` };
+  return { text: `No test alert: ${name} on ${device} had a problem. Restart it there, then try again.` };
+}
+
+// A test alert that was sent and taken, and didn't come (Settings).
+export const LOST = "The test alert didn't arrive. Tap Repair, then send another.";
+// The same after Repair: a new address didn't help. homeScreen: this is the Home Screen app.
+export const lostAgain = (homeScreen) => "The test alert still didn't arrive. Restart this device, then send another. "
+  + (homeScreen ? "If that doesn't help, remove Let Me Know from the Home Screen, add it again and pair your PCs." : "If that doesn't help, clear this site's data in the browser and pair your PCs again.");
+// The browser gives no answer about alerts.
+export const STUCK = "Close Let Me Know and open it again. If this stays, restart this device.";
+
+// What Repair came to: [text, whether it worked]. untold: the PCs that couldn't be given the new address yet; refused:
+// those that no longer know this device; told: how many have it. button: what the button for it is called now.
+export function repaired({ error = "", untold = [], refused = [], told = 1, button = "Repair" } = {}) {
+  if (error === "stuck") return [STUCK, false];
+  if (error) return [`Repair didn't work. Close Let Me Know, open it again and tap ${button}.`, false];
+  const out = [];
+  if (untold.length) out.push(`${told ? "Repaired, except on" : "Not repaired yet on"} ${nameList(untold)}: that follows when it answers.`);
+  if (refused.length) out.push(`${nameList(refused)} ${new Set(refused).size > 1 ? "no longer know" : "no longer knows"} this device: pair it again.`);
+  return out.length ? [out.join(" "), false] : ["Repaired. Send a test alert to check.", true];
+}
+
+// PCs that don't have this device's new alert address yet, as one line for all of them and the reason behind it.
+// pcs: [{ name, app, kind }], kind: why the last try failed ("offline", or the PC answered with an error).
+export function owedNote(pcs) {
+  const names = [...new Set(pcs.map((p) => p.name))];
+  if (!names.length) return { text: "", why: "" };
+  const off = pcs.filter((p) => p.kind === "offline").map((p) => p.name), wrong = pcs.filter((p) => p.kind !== "offline");
+  const why = [];
+  if (off.length) why.push(`This device has a new alert address. ${nameList(off)} ${new Set(off).size > 1 ? "get" : "gets"} it when it answers while Let Me Know is open.`);
+  if (wrong.length) why.push(`${nameList(wrong.map((p) => `${APP_NAMES[p.app] || "The app"} on ${p.name}`))} answered with an error. If this stays, restart it there.`);
+  return { text: `Alerts not set up yet on ${names.length > 1 ? `${names.length} PCs` : names[0]}`, why: why.join(" ") };
 }
 
 function cap(s) {
@@ -84,19 +143,9 @@ export function nameList(names) {
   return u.length < 2 ? u[0] || "" : `${u.slice(0, -1).join(", ")} and ${u[u.length - 1]}`;
 }
 
-// PCs whose alerts can't reach this device (their alert key isn't the one it subscribes with): one warning with the
-// next step. `others` are those PCs (a name or a list), `keyPcs` the PCs whose alerts do reach it.
-export function keyWarning(others, keyPcs) {
+// PCs whose alerts can't reach this device: their alert key isn't the one it subscribes with, and it can only have one.
+// `others`: a name or a list.
+export function keyWarning(others) {
   const list = [...new Set([others].flat().filter(Boolean))];
-  const one = list.length === 1;
-  const who = nameList(list);
-  const from = keyFrom(keyPcs);
-  return `${who} ${one ? "uses" : "use"} a different alert key from ${from}, so ${one ? "its" : "their"} alerts can't reach this device. `
-    + `A device gets alerts from one alert key only: alerts from ${from} reach it. ${one ? `${who}'s status` : "Their status"} still shows here.`;
-}
-
-// The PCs whose alerts reach this device, named when there are one or two, else "your other PCs".
-export function keyFrom(keyPcs) {
-  const u = [...new Set(keyPcs.filter(Boolean))];
-  return u.length && u.length <= 2 ? nameList(u) : "your other PCs";
+  return `${nameList(list)} can't send alerts here. ${list.length > 1 ? "Their" : "Its"} status still shows.`;
 }

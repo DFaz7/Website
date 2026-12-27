@@ -8,7 +8,12 @@ function sameShape(a, b) {
 }
 
 function patchAttributes(a, b) {
-  for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  for (const { name, value } of [...b.attributes]) {
+    if (a.getAttribute(name) === value) continue;
+    // The page's security policy refuses a style written as an attribute; the same through .style is allowed.
+    if (name === "style" && a.style) a.style.cssText = b.style.cssText;
+    else a.setAttribute(name, value);
+  }
   for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
 }
 
@@ -27,6 +32,12 @@ function patchNode(parent, a, b) {
   }
 }
 
+// One kept node takes on another's attributes and content (the same kind of element).
+export function patchInto(a, b) {
+  patchAttributes(a, b);
+  patchChildren(a, [...b.childNodes]);
+}
+
 // parent's children become `nodes` (an array of nodes not in the document).
 export function patchChildren(parent, nodes) {
   const old = [...parent.childNodes];
@@ -35,4 +46,23 @@ export function patchChildren(parent, nodes) {
     return;
   }
   nodes.forEach((n, i) => patchNode(parent, old[i], n));
+}
+
+// The same for a list whose items have a name of their own (data-k): an item stays the same node wherever it goes, new
+// ones are put in and only the ones that are gone leave. Lists inside lists too.
+export function patchKeyed(parent, nodes) {
+  const old = new Map([...parent.childNodes].map((n) => [n.dataset?.k, n]));
+  const keep = nodes.map((n) => {
+    const was = old.get(n.dataset.k);
+    if (!was || !sameShape(was, n)) return n;
+    const inside = [...n.childNodes];
+    patchAttributes(was, n);
+    if (inside.length && inside.every((c) => c.dataset?.k)) patchKeyed(was, inside);
+    else patchChildren(was, inside);
+    return was;
+  });
+  for (const n of [...parent.childNodes]) if (!keep.includes(n)) n.remove();
+  keep.forEach((n, i) => {
+    if (parent.childNodes[i] !== n) parent.insertBefore(n, parent.childNodes[i] || null);
+  });
 }

@@ -8,9 +8,14 @@ function loadJsQR() {
   if (!jsqrLoad) {
     jsqrLoad = new Promise((resolve) => {
       const s = document.createElement("script");
+      const failed = () => {
+        jsqrLoad = null; // no network just now: the next try asks again
+        s.remove();
+        resolve(null);
+      };
       s.src = "vendor/jsqr.js";
-      s.onload = () => resolve(window.jsQR || null);
-      s.onerror = () => resolve(null);
+      s.onload = () => (window.jsQR ? resolve(window.jsQR) : failed());
+      s.onerror = failed;
       document.head.appendChild(s);
     });
   }
@@ -54,8 +59,9 @@ export async function canScan() {
 }
 
 // Starts the camera in `video`; onText(text) for every code read (it returns true to stop). Throws "camera" when the
-// camera can't be used, "decoder" when there is nothing to read codes with.
-export async function startScan(video, onText) {
+// camera can't be used, "decoder" when there is nothing to read codes with. `wanted()`: false once this start has been
+// given up: the camera goes off again without touching the picture, which can be a later start's by then.
+export async function startScan(video, onText, wanted = () => true) {
   const decode = await makeDecoder();
   if (!decode) throw new Error("decoder");
   let stream;
@@ -63,6 +69,11 @@ export async function startScan(video, onText) {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
   } catch {
     throw new Error("camera");
+  }
+  const off = () => stream.getTracks().forEach((t) => t.stop());
+  if (!wanted()) {
+    off();
+    return { stop() {} };
   }
   video.setAttribute("playsinline", "");
   video.muted = true;
@@ -84,8 +95,8 @@ export async function startScan(video, onText) {
   function stop() {
     stopped = true;
     clearInterval(timer);
-    for (const t of stream.getTracks()) t.stop();
-    video.srcObject = null;
+    off();
+    if (video.srcObject === stream) video.srcObject = null;
   }
   return { stop };
 }

@@ -10,30 +10,32 @@ import * as tokens from "./lib/tokens.mjs";
 import * as updatingCard from "./lib/updating.mjs";
 import * as whatsNew from "./lib/whatsnew.mjs";
 import { LABELS, answerFromParams, answerView, resultOf } from "./lib/answer.mjs";
-import { patchChildren } from "./lib/patch.mjs";
+import { patchChildren, patchInto, patchKeyed } from "./lib/patch.mjs";
 import { startScan } from "./lib/scan.mjs";
 import {
-  APP_NAMES, GROUP_LABELS, agoText, appFromUrl, appNote, buildGroups, guessDeviceName, keepCleared, needsYouCount, normalizeAddress,
-  normalizeCode, normalizeStatus, outOfOrderRow, pairText, parsePairing, perPersonText, profileNumber, quefixLine,
-  reachText, rowTime, scannedText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
+  APP_NAMES, GROUP_LABELS, QUEFIX_TASK, agoText, appFromUrl, appNote, buildGroups, clockOff, codeAsTyped, guessDeviceName, keepCleared, needsYouCount,
+  normalizeAddress, normalizeCode, normalizeStatus, outOfOrderRows, pairText, parsePairing, perPersonText, profileWord, quefixLine, quefixSort, quefixState,
+  quefixSum, quefixTags, reachText, rowTime, scanGaps, sortText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.7.2";
+export const VERSION = "2.8.0";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
 const $ = (id) => document.getElementById(id);
 let state = store.load();
+let kept = JSON.parse(JSON.stringify(state)); // the list as this window last read or saved it, and the very text (persist)
+let keptText = store.savedText();
 if (!state.deviceName) state.deviceName = guessDeviceName(navigator.userAgent, navigator.maxTouchPoints || 0);
 if (state.theme !== "light") state.theme = "dark";
 if (!network.validPhoneId(state.phoneId)) state.phoneId = network.makePhoneId(); // made once, kept (init saves it)
-const live = new Map(); // pc key -> { status, fetchedAt, okAt, error, fresh }
+const live = new Map(); // pc key -> { status, fetchedAt, okAt, error, fresh }, and for QueFix { off, offAt, gaps } (askClock)
 let pollTimer = 0;
 let scanner = null;
 let swReg = null;
 let swReady = null; // resolves to the registration (or null) once the worker is set up
-let updating = false;
-let lastRefresh = 0; // when every PC was last asked
+let updater = null; // lib/updating.mjs createUpdater, once the worker is registered
+let asked = false; // every PC has been asked once since the app opened
 let rowsById = new Map(); // task row id -> row, for the countdowns between refreshes
 let otherKeys = new Set(); // PCs whose alert key isn't this device's (their alerts can't reach it)
 let reachWhy = new Map(); // pc key -> why it can't be reached (lib/setup.mjs reachCauses), once /v1/hello has said
@@ -42,8 +44,9 @@ let cleared = store.loadCleared(); // stopped-mid-run warnings cleared on this d
 const whyOpen = new Set(); // pc keys whose "Why?" under Offline is open (the list is redrawn every refresh)
 const SETTING_UP_MS = 10 * 60_000; // a PC paired this recently that doesn't answer says why openly, as during setup
 let lastNeeds = 0;
-const platform = setup.platformOf(navigator.userAgent, navigator.maxTouchPoints || 0);
-const wide = matchMedia("(min-width: 760px)"); // two columns of cards (app.css)
+// From these widths on two, three, four and five columns of cards (app.css).
+const [wide, ...wider] = [760, 1400, 1900, 3000].map((w) => matchMedia(`(min-width: ${w}px)`));
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const sent = new Map(); // "<pc key>/<task id>" -> the last answer sent for that task: { question, answer, state, text }
 
 // Alerts
@@ -54,6 +57,7 @@ const supported = push.support({
   hasPush: "serviceWorker" in navigator && "PushManager" in window && "Notification" in window,
 });
 let alertsNow = "nopc"; // push.alertsState
+let alertsKnown = false; // the browser has said whether this device has a push address
 let alertError = ""; // "subscribe" when the browser refused
 let keysMoved = false; // a PC's /v1/status named another alert key: alerts are set up again after the refresh
 let keyChangedOn = ""; // the PC whose new key changed this device's alert key (it needs a Turn on alerts tap)
@@ -64,19 +68,88 @@ let syncing = null;
 // What the PCs said last time, so the list shows at once on open.
 for (const [key, v] of Object.entries(store.loadLast())) {
   if (v && v.status && Array.isArray(v.status.tasks) && v.status.device && state.pcs.some((p) => p.key === key)) {
-    live.set(key, { status: v.status, fetchedAt: v.okAt || 0, okAt: v.okAt || 0, error: "", fresh: false });
+    live.set(key, { status: v.status, fetchedAt: v.okAt || 0, okAt: v.okAt || 0, error: "", fresh: false, off: v.off });
   }
 }
 
+let unsaved = false; // the last save was refused (storage full or blocked): what is here is newer than what is kept
 function persist() {
-  store.save(state);
+  if (store.savedText() !== keptText) {
+    const saved = store.loadSaved(); // another window saved since: what it changed is kept too, and drawn after this
+    if (saved) {
+      state = store.join(kept, state, saved);
+      setTimeout(drawAdopted, 0);
+    }
+  }
+  return write();
+}
+
+function write() {
+  unsaved = !store.save(state);
+  if (!unsaved) {
+    kept = state;
+    keptText = store.savedText();
+  }
+  keepBook();
+  return !unsaved;
+}
+
+// How long ago a moment of this device's own was: for ever, when it seems still to come (a phone's clock can be put back).
+const since = (t) => (Date.now() < t ? Infinity : Date.now() - t);
+// A moment that has been, 0 for one that seems still to come.
+const past = (t) => (t > 0 && t <= Date.now() ? t : 0);
+
+// What the service worker needs to tell the PCs of a new push address while the app is closed.
+let bookKept = "";
+function keepBook() {
+  const key = push.alertKey(state.pcs);
+  const book = { key, pcs: state.pcs.filter((p) => p.vapid && push.keysEqual(p.vapid, key))
+    .map((p) => ({ url: p.url, token: p.token, endpoint: p.pushEndpoint || "" })) };
+  const text = JSON.stringify(book);
+  if (text === bookKept) return;
+  bookKept = text;
+  store.saveBook(book).then((ok) => {
+    if (!ok && bookKept === text) bookKept = ""; // tried again at the next save or opening
+  });
+}
+
+// Another window of the app (a browser tab beside the installed app) keeps the same list. What it saved is taken over
+// here, so this window never writes an older list, or a token replaced since, over it. A window that still runs a
+// version before 2.8.0 does write its older list: what that lost is put back (store.join).
+function adoptSaved() {
+  const text = store.savedText();
+  if (text === keptText) return;
+  const saved = store.loadSaved();
+  if (!saved) return;
+  state = store.join(kept, state, saved);
+  if (JSON.stringify(state) === JSON.stringify(saved)) {
+    kept = state;
+    keptText = text;
+    keepBook();
+  } else write();
+  drawAdopted();
+}
+
+function forgetRemoved() {
+  for (const key of [...live.keys()]) if (!state.pcs.some((p) => p.key === key)) live.delete(key);
+}
+
+function drawAdopted() {
+  forgetRemoved();
+  applyTheme();
+  render();
+  if (!$("settings").hidden) renderPcList();
+  refreshAlerts();
+  if (document.hidden || !state.pcs.length) return;
+  if (pollTimer) refresh(true);
+  else startPolling();
 }
 
 function persistLast() {
   const last = {};
   for (const pc of state.pcs) {
     const l = live.get(pc.key);
-    if (l && l.status && l.okAt) last[pc.key] = { status: l.status, okAt: l.okAt };
+    if (l && l.status && l.okAt) last[pc.key] = { status: l.status, okAt: l.okAt, off: l.off };
   }
   store.saveLast(last);
 }
@@ -87,6 +160,32 @@ function el(tag, cls, text) {
   if (cls) n.className = cls;
   if (text != null) n.textContent = text;
   return n;
+}
+
+// Text is written only when it changed: writing the same again makes the browser lay the page out again.
+function setText(n, text) {
+  if (n.textContent !== text) n.textContent = text;
+}
+
+// An app's name stays on one line in the narrow boxes.
+const whole = (text) => String(text).replace(/Sign Me Up/g, "Sign\u00a0Me\u00a0Up").replace(/Let Me Know/g, "Let\u00a0Me\u00a0Know");
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Runs a button's job once, with the button saying what it does meanwhile; a second press while it runs does nothing.
+async function busy(b, text, job) {
+  if (b.disabled) return;
+  const was = b.textContent;
+  b.disabled = true;
+  b.setAttribute("aria-busy", "true");
+  b.textContent = text;
+  try {
+    await job();
+  } finally {
+    b.disabled = false;
+    b.removeAttribute("aria-busy");
+    b.textContent = was;
+  }
 }
 
 function button(text, cls, onClick) {
@@ -114,16 +213,47 @@ function pcName(pc) {
   return (l && l.status && l.status.device.name) || pc.name || pc.url.replace(/^https?:\/\//, "").split(".")[0];
 }
 
+// A PC's address, which may break after its dots and dashes and before its port, never in the middle of a word.
+function addressText(url) {
+  const s = el("span", "sub");
+  for (const part of url.replace(/^https?:\/\//, "").match(/[^.:-]*[.-]|:?[^.:-]+/g) || []) {
+    if (s.childNodes.length) s.append(el("wbr"));
+    s.append(part);
+  }
+  return s;
+}
+
 // "this iPhone", "this iPad", "this Android phone" or "this device".
 function hereWords() {
   const device = guessDeviceName(navigator.userAgent, navigator.maxTouchPoints || 0);
   return device === "This device" ? "this device" : `this ${device}`;
 }
 
-// The PCs whose alerts reach this device: those with the alert key it subscribes with.
-function keyPcNames() {
-  const key = push.alertKey(state.pcs);
-  return state.pcs.filter((p) => p.vapid && push.keysEqual(p.vapid, key)).map(pcName);
+// The focus frame shows from the first key on (app.css). The focus itself goes where the app moves it, seen or not.
+addEventListener("keydown", (e) => {
+  if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) document.documentElement.classList.add("keys");
+}, true);
+
+// ---------- A double tap ----------
+// A button that closes, opens or moves something leaves another one under the finger, and the second tap of a double tap
+// would press that. So a tap within half a second of the last one, at the same place, counts only for the same button.
+// A tap at another place counts at once, and so does a press without a place (a keyboard, a screen reader).
+const DOUBLE_MS = 500, DOUBLE_PX = 30;
+let tapped = null; // the last tap that counted: { at, x, y, on, id }, on: the button it pressed, or null
+function setupDoubleTap() {
+  document.addEventListener("click", (e) => {
+    if (!e.detail) return;
+    const on = e.target.closest('button, a[href], summary, [role="button"]');
+    const id = on ? on.id + JSON.stringify({ ...on.dataset }) : ""; // (a node that was changed in place is another button)
+    const was = tapped;
+    const same = !!was && id === was.id && (on === was.on || id !== "{}"); // (a list drawn anew has new nodes)
+    if (on && was && was.on && !same && e.timeStamp - was.at < DOUBLE_MS && Math.hypot(e.clientX - was.x, e.clientY - was.y) < DOUBLE_PX) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    tapped = { at: e.timeStamp, x: e.clientX, y: e.clientY, on, id };
+  }, true);
 }
 
 // ---------- Theme ----------
@@ -131,7 +261,7 @@ function keyPcNames() {
 function applyTheme() {
   document.documentElement.dataset.theme = state.theme;
   const m = document.querySelector('meta[name="theme-color"]');
-  if (m) m.setAttribute("content", state.theme === "light" ? "#f5f5f7" : "#0b0c0f");
+  if (m) m.setAttribute("content", state.theme === "light" ? "#f2f2f6" : "#0b0c0f");
   for (const b of document.querySelectorAll("[data-theme-pick]")) {
     b.setAttribute("aria-pressed", String(b.dataset.themePick === state.theme));
   }
@@ -152,6 +282,9 @@ const PC_GLYPH = ["M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 
 const PHONE_GLYPH = ["M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M11 18h2"];
 const CHEVRON = ["M9 5l7 7-7 7"];
 const BELL = ["M6 9a6 6 0 1 1 12 0c0 4.5 1.8 6.3 2.5 7H3.5C4.2 15.3 6 13.5 6 9z", "M10 19.5a2 2 0 0 0 4 0"];
+const CHECK = ["M5 12.5l4.5 4.5L19 7.5"];
+const UP = ["M12 19V5", "M6 11l6-6 6 6"];
+const QUEUE = ["M5 7h14M5 12h14M5 17h8"];
 const SHARE = ["M12 3v12", "M8 7l4-4 4 4", "M6 11H5v9h14v-9h-1"];
 
 // The app's badge: its own colour and glyph, so SMU, TabGod and AnyPhone tell apart at a glance.
@@ -161,26 +294,47 @@ function appBadge(app) {
   return b;
 }
 
+// An answer this old is what the PC said last, not what it does now (the PCs are asked every 10 s while the app is
+// looked at): after a phone's sleep the list says "Checking…" until they have answered again.
+const STALE_MS = 60_000;
+const isFresh = (l) => !!l && !!l.fresh && since(l.okAt) < STALE_MS;
+
+// Which PC an app is on: the PC's own id. Two PCs made from one disk image have the same: told apart by their names on
+// the network then.
+function machineOf(pc) {
+  const twins = !!pc.pc && state.pcs.some((a) => a.pc === pc.pc && state.pcs.some((b) => b !== a && b.pc === a.pc && b.app === a.app));
+  return twins ? `${pc.pc}@${pc.url.replace(/^https?:\/\//, "").split(/[.:]/)[0]}` : pc.pc;
+}
+
 function entries() {
   return state.pcs.map((pc) => {
     const l = live.get(pc.key) || {};
     return {
-      key: pc.key, app: pc.app, pcId: pc.pc || (l.status && l.status.device.id) || "", device: pcName(pc),
-      status: l.status || null, error: l.error || "", fetchedAt: l.fetchedAt || 0, okAt: l.okAt || 0, fresh: !!l.fresh,
+      key: pc.key, app: pc.app, pcId: machineOf(pc) || (l.status && l.status.device.id) || "", device: pcName(pc),
+      status: l.status || null, error: l.error || "", fetchedAt: l.fetchedAt || 0, okAt: l.okAt || 0, fresh: isFresh(l),
     };
   });
 }
 
-function openRow(node, r) {
+// The list's nodes carry no listeners of their own (setupList): a refresh changes them in place (lib/patch.mjs), so
+// a press, the keyboard's place and an open "Why?" outlive it.
+function rowButton(node) {
   node.tabIndex = 0;
   node.setAttribute("role", "button");
-  node.addEventListener("click", () => openDetail(r.pcKey, r.task.id));
-  node.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      openDetail(r.pcKey, r.task.id);
-    }
-  });
+}
+
+// A screen reader reads `node` by its name, then what `parts` say (a button's own content is not read out).
+function describedBy(node, id, ...parts) {
+  const ids = parts.map((n, i) => (n.id = `d${i}-${id.replace(/[^\w-]/g, "_")}`));
+  node.setAttribute("aria-describedby", ids.join(" "));
+}
+
+function fillTime(row, r, now) {
+  const t = rowTime(r.task, now, r.fetchedAt);
+  const left = row.querySelector("[data-left]");
+  setText(left, t.left);
+  left.classList.toggle("learning", r.task.learned === false);
+  setText(row.querySelector("[data-by]"), t.by);
 }
 
 // done / failed / left as one bar: done in green, failed in red, the rest still to do.
@@ -204,11 +358,13 @@ function taskRow(r) {
   row.dataset.row = r.id;
   row.setAttribute("aria-label", `${APP_NAMES[r.app] || "App"} on ${r.device}, ${t.name}`
     + `${t.needsYou ? `, needs you: ${t.reason || "open the app on the PC"}` : ""}. Show details`);
-  openRow(row, r);
+  rowButton(row);
   const top = el("div", "task-top");
   const time = el("span", "task-left");
   time.dataset.left = "1";
-  top.append(el("span", "task-name", t.name), time, svg(CHEVRON, "chev"));
+  const words = el("div", "task-words"); // the time goes under a name too long to share its line
+  words.append(el("span", "task-name", t.name), time);
+  top.append(words, svg(CHEVRON, "chev"));
   const nums = el("div", "task-nums");
   for (const [v, label, bad] of [[t.done, "done"], [t.failed, "failed", true], [t.left, "left"]]) {
     const s = el("span", bad && v ? "bad" : null);
@@ -218,14 +374,16 @@ function taskRow(r) {
   const by = el("span", "task-by");
   by.dataset.by = "1";
   nums.append(by);
+  describedBy(row, r.id, time, nums);
   row.append(top, progressBar(t), nums);
   if (t.needsYou) {
     const n = el("div", "needs");
     const txt = el("div", "needs-text");
-    txt.append(el("b", null, t.reason || "It needs you"), el("span", null, whatToDo(r.app, t, r.device)));
+    txt.append(el("b", null, whole(t.reason || "It needs you")), el("span", null, whole(whatToDo(r.app, t, r.device))));
     n.append(txt);
     row.append(n);
   }
+  fillTime(row, r, Date.now());
   return row;
 }
 
@@ -234,10 +392,7 @@ function taskRow(r) {
 function whyBox(a, note, hint) {
   const box = el("details", "app-why");
   box.open = whyOpen.has(a.key);
-  box.addEventListener("toggle", () => {
-    if (box.open) whyOpen.add(a.key);
-    else whyOpen.delete(a.key);
-  });
+  box.dataset.why = a.key;
   const sum = el("summary", "app-note", note);
   sum.append(el("span", "why-more", "Why?"));
   box.append(sum, el("p", "app-hint", hint));
@@ -247,7 +402,7 @@ function whyBox(a, note, hint) {
 // Just paired: still setting up, so a PC that doesn't answer says why openly, as the Add a PC steps do.
 function settingUp(key, now) {
   const pc = state.pcs.find((p) => p.key === key);
-  return !!pc && typeof pc.pairedAt === "number" && now - pc.pairedAt < SETTING_UP_MS;
+  return !!pc && typeof pc.pairedAt === "number" && since(pc.pairedAt) < SETTING_UP_MS;
 }
 
 function appSection(g, a, now) {
@@ -257,9 +412,9 @@ function appSection(g, a, now) {
   const problem = a.state === "dropped" || a.state === "error" || a.state === "token";
   const why = a.state === "dropped" || a.state === "offline" ? reachWhy.get(a.key) : "";
   const hint = setup.reachHint(why, { device: g.name, app: a.app, here: hereWords() });
-  const note = appNote(a, g.name, now);
+  const note = appNote(a, g.name, now, g.state === "dropped").replace(/last seen .*/i, (m) => m.replace(/ /g, "\u00a0")); // (on one line)
   if (a.state === "offline" && !settingUp(a.key, now)) line.append(whyBox(a, note, hint));
-  else if (!a.rows.length || problem) line.append(el("span", problem ? "app-note warn" : "app-note", note));
+  else if ((!a.rows.length && !a.qfTask) || problem) line.append(el("span", problem ? "app-note warn" : "app-note", note));
   sec.append(line);
   // Stopped answering mid-run, or just paired and not answering: why, in a line under the app, once the PCs'
   // /v1/hello has said. No network or Tailscale off here is the same for every PC: said once, on the first card.
@@ -269,48 +424,63 @@ function appSection(g, a, now) {
     sec.append(el("p", "app-hint", hint));
   }
   if (a.state === "token") sec.append(el("p", "app-hint", `${g.name} answers, but no longer knows this device. On ${g.name}, open ${APP_NAMES[a.app] || "the app"}'s Settings, Pair a phone, then tap Pair again here.`));
-  if (otherKeys.has(a.key)) {
-    sec.append(el("p", "app-hint warn", `${g.name} uses a different alert key from ${setup.keyFrom(keyPcNames())}, so its alerts can't reach this device. Its status still shows here.`));
-  }
-  if (a.state === "token") sec.append(button("Pair again", "btn small ghost fit", openAdd));
+  if (a === g.apps.find((x) => otherKeys.has(x.key))) sec.append(el("p", "app-hint warn", setup.keyWarning(g.name))); // (once for the PC)
+  if (a.state === "token") sec.append(addButton("Pair again", "btn small ghost fit"));
   for (const r of a.rows) {
     rowsById.set(r.id, r);
     sec.append(taskRow(r));
   }
-  if (a.quefix) sec.append(quefixRow(a, now));
+  if (a.quefix || a.qfTask) sec.append(quefixRow(a, now));
   return sec;
 }
 
-// TabGod's QueFix line: live or scanned, how many windows, in order or not. Opens the ranked list.
-function quefixRow(a, now) {
-  const q = a.quefix;
-  const look = !q.inOrder ? " warn-row" : q.nearCount ? " near-row" : "";
-  const row = el("div", `quefix-row${look}${a.state !== "ok" ? " stale" : ""}`);
-  row.dataset.qf = a.key;
-  row.tabIndex = 0;
-  row.setAttribute("role", "button");
-  const open = () => openDetail(a.key, "", "quefix");
-  row.addEventListener("click", open);
-  row.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      open();
-    }
+// How that PC's QueFix reading stands now (lib/status.mjs quefixState).
+function quefixNow(key, q, now) {
+  const l = live.get(key) || {};
+  // A PC that doesn't answer can't say its time either: what is kept from before goes by the clocks as they are.
+  const off = l.off ?? (l.error ? clockOff(null, now, now, q.scannedAt) : null);
+  return quefixState(q, { answers: isFresh(l) && !l.error, off, gaps: l.gaps, now });
+}
+
+// What is old is grey: a colour is for what is so now.
+// `jump`: on QueFix's own page each one is a button to the part it speaks of (setupQuefix).
+function quefixPills(q, old, jump = false) {
+  return quefixTags(q).map((t) => {
+    const pill = el("span", `pill ${old ? "" : t.look}`.trim(), t.text);
+    if (!jump || !t.part) return pill;
+    const b = el("button", "qf-jump");
+    b.type = "button";
+    b.dataset.jump = t.part;
+    b.append(pill);
+    return b;
   });
-  const mark = el("span", !q.inOrder ? "qf-mark bad" : q.nearCount ? "qf-mark near" : "qf-mark ok", !q.inOrder ? "!" : q.nearCount ? "↑" : "✓");
+}
+
+// TabGod's QueFix line: live or how old, how many windows, who is near the front, in order or not. Opens the list.
+function quefixRow(a, now) {
+  const q = a.quefix, st = q && quefixNow(a.key, q, now);
+  const why = a.state === "ok" && a.qfTask && a.qfTask.task.needsYou ? a.qfTask.task.reason || "It needs you" : "";
+  const old = a.state !== "ok" || (!!st && st.old);
+  const look = why || (q && q.order === "out") ? "bad" : q && q.nearCount ? "near" : "ok";
+  const row = el("div", `quefix-row${old ? " stale" : ""}${why ? " needs-row" : look === "bad" ? " warn-row" : look === "near" ? " near-row" : ""}`);
+  row.dataset.qf = a.key;
+  rowButton(row);
+  const mark = el("span", `qf-mark ${look}`, look === "bad" ? "!" : null);
+  if (look !== "bad") mark.append(svg(look === "near" ? UP : q && q.order === "in" ? CHECK : QUEUE));
   mark.setAttribute("aria-hidden", "true");
-  const txt = el("div", "qf-text");
-  const line = quefixLine(q);
-  txt.append(el("span", "qf-line", `QueFix${q.live ? " live" : ""} · ${q.windows} ${q.windows === 1 ? "window" : "windows"}`));
-  const tags = el("div", "qf-tags");
-  if (q.nearCount) tags.append(el("span", "qf-tag near", `${q.nearCount} near front`));
-  if (!q.inOrder) tags.append(el("span", "qf-tag bad", `${q.outOfOrderCount || q.outOfOrder.length || "some"} out of order`));
-  if (q.inOrder && !q.nearCount) tags.append(el("span", "qf-tag ok", "all in order"));
-  const ago = el("span", "qf-ago", scannedText(q, now));
-  ago.dataset.scanned = q.scannedAt ?? "";
+  const txt = el("div", "qf-text"), tags = el("div", "qf-tags");
+  const line = q ? quefixLine(q, st.live) : a.state === "ok" ? "QueFix live" : "QueFix";
+  const ago = el("span", "qf-ago", q ? st.text.replace(/^Live · /, "") : "No scan has ended yet");
+  if (q) {
+    ago.dataset.scanned = a.key;
+    ago.dataset.live = String(st.live);
+    tags.append(...quefixPills(q, old));
+  }
   tags.append(ago);
-  txt.append(tags);
-  row.setAttribute("aria-label", `${line}. Show the order`);
+  txt.append(el("span", "qf-line", line), tags);
+  if (why) txt.append(el("span", "qf-why", why));
+  row.setAttribute("aria-label", `${line}${why ? `, needs you: ${why}` : ""}. Show the windows`);
+  describedBy(row, `qf-${a.key}`, tags);
   row.append(mark, txt, svg(CHEVRON, "chev"));
   return row;
 }
@@ -318,6 +488,13 @@ function quefixRow(a, now) {
 const CHIP = { needs: "red", dropped: "warn", running: "on", offline: "", token: "warn", error: "warn", connecting: "",
   idle: "" };
 const CROSS = ["M6 6l12 12M18 6L6 18"];
+
+function addButton(text, cls) {
+  const b = el("button", cls, text);
+  b.type = "button";
+  b.dataset.add = "";
+  return b;
+}
 
 function pcCard(g, now) {
   const card = el("section", `card pc pc-${g.state}`);
@@ -327,18 +504,24 @@ function pcCard(g, now) {
   icon.append(svg(PC_GLYPH));
   const name = el("h2", "pc-name", g.name || "PC");
   const label = g.state === "needs" && g.needs > 1 ? `${g.needs} need you` : GROUP_LABELS[g.state];
-  head.append(icon, name, el("span", `pill ${CHIP[g.state]}`.trim(), label));
+  const words = el("div", "pc-words");
+  words.append(name, el("span", `pill ${CHIP[g.state]}`.trim(), label));
+  head.append(icon, words);
   // A PC that stopped answering mid-run: its warning can be cleared here, until it comes back and drops again.
   if (g.drops.length) {
-    const x = button("", "icon-btn clear-x", () => clearDrops(g.drops));
+    const x = el("button", "icon-btn clear-x");
+    x.type = "button";
     x.dataset.clear = g.id;
+    dropsOf.set(g.id, g.drops);
     x.setAttribute("aria-label", `Clear the warning for ${g.name || "this PC"}`);
     x.append(svg(CROSS));
     head.append(x);
   }
   card.setAttribute("aria-label", `${g.name}: ${label}`);
   card.append(head);
-  for (const a of g.apps) card.append(appSection(g, a, now));
+  const apps = el("div", "pc-apps"); // (side by side where the card is wide)
+  for (const a of g.apps) apps.append(appSection(g, a, now));
+  card.append(apps);
   return card;
 }
 
@@ -347,7 +530,7 @@ function pcCard(g, now) {
 function clearDrops(drops) {
   for (const [key, okAt] of drops) cleared[key] = okAt;
   store.saveCleared(cleared);
-  renderList();
+  holdFocus($("home"), renderList, () => $("list").querySelector("[role=button], summary, button"));
   $("announce").textContent = drops.length === 1 ? "Warning cleared" : "Warnings cleared";
 }
 
@@ -364,31 +547,97 @@ function pruneCleared() {
   }
 }
 
+// The addresses of the links to other sites, all kept in lib/setup.mjs.
+function setLinks(root) {
+  const links = { tailscale: setup.TAILSCALE_DOWNLOAD, dns: setup.TAILSCALE_DNS, help: setup.HELP, terms: setup.TERMS };
+  for (const a of root.querySelectorAll("[data-link]")) a.href = links[a.dataset.link];
+}
+
 // The first-run card: Tailscale on the PC and here with the same account, then pair. In an iPhone/iPad Safari tab
 // only the Home Screen steps above it show, so nobody pairs in the tab (which keeps its own list and gets no alerts).
 function emptyState() {
   const node = $("empty-tpl").content.cloneNode(true);
-  node.querySelector("[data-add]").addEventListener("click", openAdd);
-  const links = { tailscale: setup.TAILSCALE_DOWNLOAD, dns: setup.TAILSCALE_DNS, guide: setup.GUIDE_PHONE };
-  for (const a of node.querySelectorAll("[data-link]")) a.href = links[a.dataset.link];
+  setLinks(node);
   const device = guessDeviceName(navigator.userAgent, navigator.maxTouchPoints || 0);
   node.querySelector("[data-here]").textContent = device === "This device" ? "phone" : device;
-  for (const n of node.querySelectorAll("[data-only]")) n.hidden = n.dataset.only !== platform;
   const install = supported === "install";
   for (const n of node.querySelectorAll("[data-setup]")) if (install) n.hidden = true;
-  node.querySelector("[data-install-only]").hidden = !install;
   return node;
 }
 
+let cardNodes = new Map(); // PC card id -> its node on the page
+let listOrder = ""; // the cards' order and columns as drawn: while it holds, each card is changed in place
+let listDue = false; // the list changed while another screen was open: drawn when it is back (show)
+let dropsOf = new Map(); // PC card id -> the drops its cross clears
+let pressing = false; // a finger or button is down on the list: its cards don't move from under it
+let drawAfterPress = false;
+
+// A control of the list, as something that finds the same one in a new drawing: { attr, value }, or null.
+function listControl(n) {
+  const holder = n && $("list").contains(n) ? n.closest("[data-row], [data-qf], [data-clear], [data-add], [data-why]") : null;
+  const attr = holder && ["row", "qf", "clear", "add", "why"].find((k) => k in holder.dataset);
+  return attr ? { attr, value: holder.dataset[attr] } : null;
+}
+const sameControl = (a, b) => !!a && !!b && a.attr === b.attr && a.value === b.value;
+const listFocus = () => listControl(document.activeElement); // where the keyboard is in the list
+
+// Draws `box` anew. A control that had the keyboard and is gone, or is another one now, hands it on: to the same one
+// in the new drawing (`next`), else to the screen's Back button.
+const PLACE = ["answer", "go", "alert"];
+function holdFocus(box, draw, next = null) {
+  const had = document.activeElement;
+  const inside = !!had && had !== document.body && box.contains(had);
+  const attr = inside && PLACE.find((k) => k in had.dataset), value = attr && had.dataset[attr];
+  draw();
+  if (!inside || (had.isConnected && !had.closest("[hidden]") && (!attr || had.dataset[attr] === value))) return;
+  const twin = attr && [...box.querySelectorAll(`[data-${attr}]`)].find((n) => n.dataset[attr] === value);
+  (twin || next?.() || box.closest(".view").querySelector(".bar button"))?.focus({ preventScroll: true });
+}
+
+function focusInList(had) {
+  if (!had) return;
+  const n = [...$("list").querySelectorAll(`[data-${had.attr}]`)].find((x) => x.dataset[had.attr] === had.value);
+  (n && had.attr === "why" ? n.querySelector("summary") : n)?.focus({ preventScroll: true });
+}
+
+// How many columns fit, never more than there are cards.
+function columnsFor(n) {
+  return Math.min(n, 1 + [wide, ...wider].filter((m) => m.matches).length);
+}
+
+function connNote() {
+  const causes = state.pcs.filter((p) => (live.get(p.key) || {}).error === "offline").map((p) => reachWhy.get(p.key) || "");
+  const text = setup.connText({ online: navigator.onLine !== false, causes, total: state.pcs.length, here: hereWords() });
+  setText($("conn-note"), text);
+  $("conn-note").hidden = !text;
+  return text ? ["network", "tailscale"] : [];
+}
+
+// The PCs that don't have this device's new alert address yet: one line for all of them, the reason behind "Why?". Not
+// while nothing answers here, and a PC that no longer knows this device has its own words on its card.
+function drawOwed(quiet) {
+  const pcs = alertsNow === "on" && !quiet ? oldAddressPcs().filter((p) => untold.get(p.key)?.sure && live.get(p.key)?.error !== "token") : [];
+  const { text, why } = setup.owedNote(pcs.map((p) => ({ name: pcName(p), app: p.app, kind: untold.get(p.key).kind })));
+  setText($("owed-text"), text);
+  setText($("owed-why"), why);
+  $("owed").hidden = !text;
+}
+
 function renderList() {
+  // A list out of sight has no heights to pack the columns by, and nobody to draw it for.
+  listDue = $("home").hidden;
+  if (listDue) return;
   const list = $("list");
-  const had = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.row : null;
-  rowsById = new Map();
-  saidOnce = new Set();
   const now = Date.now();
+  saidOnce = new Set(connNote()); // said at the top: not again on the first card
+  const quiet = saidOnce.size > 0;
+  drawOwed(quiet);
   pruneCleared();
   if (!state.pcs.length) {
-    list.replaceChildren(emptyState());
+    rowsById = new Map();
+    if (listOrder !== "empty") list.replaceChildren(emptyState());
+    listOrder = "empty";
+    cardNodes = new Map();
     $("home").classList.remove("solo");
     $("summary").hidden = true;
     $("drops").hidden = true;
@@ -399,77 +648,153 @@ function renderList() {
   const groups = buildGroups(entries(), now, cleared);
   // More than one PC stopped answering mid-run: one Clear all above the cards.
   const warned = groups.filter((g) => g.drops.length).length;
-  $("drops").hidden = warned < 2;
-  $("drops-text").textContent = `${warned} PCs stopped answering`;
+  const wasRows = rowsById;
+  rowsById = new Map();
+  dropsOf = new Map();
   const cards = groups.map((g) => pcCard(g, now));
-  const add = button("Add a PC", "btn ghost wide add-more", openAdd);
-  if (wide.matches && cards.length > 1) {
-    // Two columns, each card in the shorter one so far: no hole beside a tall card, and the first two cards (the
-    // most urgent) side by side at the top. Measured in the left column first; both columns are as wide.
-    const a = el("div", "list-col"), b = el("div", "list-col");
-    // An odd count: the last (least urgent) card goes under both columns, centred, so no column ends half empty.
-    const last = cards.length % 2 ? cards.pop() : null;
-    if (last) last.classList.add("span-all");
-    list.replaceChildren(a, b, ...(last ? [last] : []), add);
-    a.append(...cards);
-    const heights = cards.map((c) => c.offsetHeight);
-    let ha = 0, hb = 0;
-    cards.forEach((c, i) => {
-      if (ha <= hb) {
-        a.append(c);
-        ha += heights[i];
-      } else {
-        b.append(c);
-        hb += heights[i];
-      }
+  const n = columnsFor(cards.length);
+  const order = JSON.stringify([n, wide.matches, ...groups.map((g) => g.id)]);
+  if (order !== listOrder && pressing) {
+    rowsById = new Map([...wasRows, ...rowsById]);
+    drawAfterPress = true;
+    return;
+  }
+  $("drops").hidden = warned < 2 || quiet; // (the line above says why they stopped)
+  setText($("drops-text"), `${warned} PCs stopped answering`);
+  const had = listFocus();
+  if (order === listOrder) {
+    groups.forEach((g, i) => {
+      const old = cardNodes.get(g.id);
+      for (const c of ["solo", "span-all", "flash"]) if (old.classList.contains(c)) cards[i].classList.add(c);
+      patchInto(old, cards[i]);
     });
   } else {
-    if (wide.matches && cards.length === 1) cards[0].classList.add("solo");
-    list.replaceChildren(...cards, add);
+    placeCards(list, cards, n);
+    listOrder = order;
+    cardNodes = new Map(groups.map((g, i) => [g.id, cards[i]]));
   }
+  if (had && !sameControl(listFocus(), had)) focusInList(had); // (two tasks can have changed places)
   $("summary").hidden = false;
   $("home").classList.toggle("solo", wide.matches && cards.length === 1);
-  if (had) {
-    const again = [...list.querySelectorAll("[data-row]")].find((n) => n.dataset.row === had);
-    if (again) again.focus({ preventScroll: true });
-  }
   tick();
+}
+
+// The cards on the page, in n columns. Each card goes in the shortest column so far: no hole beside a tall card, and
+// the first cards (the most urgent) side by side at the top. Measured in the first column; all are as wide.
+function placeCards(list, cards, n) {
+  const add = cards.length < 2 ? [addButton("Add a PC", "btn ghost wide add-more")] : []; // (then the + at the top is enough)
+  list.dataset.cols = n;
+  if (n < 2) {
+    if (wide.matches && cards.length === 1) cards[0].classList.add("solo");
+    list.replaceChildren(...cards, ...add);
+    return;
+  }
+  const cols = Array.from({ length: n }, () => el("div", "list-col"));
+  // Two columns and an odd count: the last (least urgent) card goes under both, at the left, so no column ends half empty.
+  const last = n === 2 && cards.length % 2 ? cards[cards.length - 1] : null;
+  if (last) last.classList.add("span-all");
+  const packed = last ? cards.slice(0, -1) : cards;
+  list.replaceChildren(...cols, ...(last ? [last] : []));
+  cols[0].append(...packed);
+  const heights = packed.map((c) => c.offsetHeight);
+  const tall = cols.map(() => 0);
+  packed.forEach((c, i) => {
+    const k = tall.indexOf(Math.min(...tall));
+    cols[k].append(c);
+    tall[k] += heights[i];
+  });
+}
+
+// One set of listeners for the whole list (see rowButton).
+function setupList() {
+  const list = $("list");
+  let pressedOn = null; // what the finger went down on: a refresh can put another task under it before it is lifted
+  const open = (target) => {
+    let n = target.closest("[data-row], [data-qf], [data-clear], [data-add]");
+    if (!n || !list.contains(n)) return false;
+    if (pressedOn && !sameControl(listControl(n), pressedOn)) {
+      n = [...list.querySelectorAll(`[data-${pressedOn.attr}]`)].find((x) => x.dataset[pressedOn.attr] === pressedOn.value);
+      if (!n) return false;
+    }
+    if ("clear" in n.dataset) clearDrops(dropsOf.get(n.dataset.clear) || []);
+    else if ("add" in n.dataset) openAdd();
+    else if ("qf" in n.dataset) openDetail(n.dataset.qf, "", "quefix");
+    else if (rowsById.has(n.dataset.row)) openDetail(rowsById.get(n.dataset.row).pcKey, rowsById.get(n.dataset.row).task.id);
+    return true;
+  };
+  list.addEventListener("click", (e) => {
+    open(e.target);
+    pressedOn = null;
+  });
+  list.addEventListener("keydown", (e) => {
+    if ((e.key !== "Enter" && e.key !== " ") || e.target.getAttribute("role") !== "button") return;
+    e.preventDefault();
+    pressedOn = null;
+    if (!e.repeat) open(e.target);
+  });
+  list.addEventListener("toggle", (e) => {
+    const key = e.target.dataset.why;
+    if (!key) return;
+    if (e.target.open) whyOpen.add(key);
+    else whyOpen.delete(key);
+  }, true); // "toggle" doesn't bubble
+  list.addEventListener("pointerdown", (e) => {
+    pressing = true;
+    pressedOn = listControl(e.target);
+  });
+  for (const type of ["pointerup", "pointercancel"]) {
+    addEventListener(type, () => {
+      if (!pressing) return;
+      pressing = false;
+      if (drawAfterPress) setTimeout(renderList, 0); // after the click that follows
+      drawAfterPress = false;
+    });
+  }
 }
 
 function render() {
   renderList();
   if (detailOf) renderDetail();
+  redrawAlert();
   badge();
   tryOpen();
 }
 
-// Every second: the countdowns and "updated ... ago", without rebuilding the rows.
+// Every second: the countdowns and how old the answers are, without rebuilding the rows. The time is the newest answer's, so
+// it never says "just now" for a round no PC answered.
 function tick() {
+  if (document.hidden) return; // drawn again as it is looked at (onOpen)
   const now = Date.now();
   const sum = $("summary");
   if (!sum.hidden) {
     const n = new Set(entries().map((e) => e.pcId || e.device)).size;
-    sum.textContent = `${n} ${n === 1 ? "PC" : "PCs"} · ${lastRefresh ? `updated ${agoText(now - lastRefresh)}` : "checking…"}`;
+    const last = Math.max(0, ...state.pcs.map((p) => (live.get(p.key) || {}).okAt || 0));
+    setText(sum, `${n} ${n === 1 ? "PC" : "PCs"} · ${!asked ? "checking…" : last ? agoText(now - last) : "no answer yet"}`);
   }
   for (const node of document.querySelectorAll("#list [data-row]")) {
     const r = rowsById.get(node.dataset.row);
-    if (!r) continue;
-    const t = rowTime(r.task, now, r.fetchedAt);
-    const left = node.querySelector("[data-left]");
-    left.textContent = t.left;
-    left.classList.toggle("learning", r.task.learned === false);
-    node.querySelector("[data-by]").textContent = t.by;
+    if (r) fillTime(node, r, now);
   }
+  let turned = false;
   for (const n of document.querySelectorAll("#list [data-scanned]")) {
-    if (n.dataset.scanned) n.textContent = scannedText({ scannedAt: Number(n.dataset.scanned) }, now);
+    const q = live.get(n.dataset.scanned)?.status?.quefix, st = q && quefixNow(n.dataset.scanned, q, now);
+    if (!st) continue;
+    if (String(st.live) !== n.dataset.live) turned = true; // its colours change too
+    setText(n, st.text.replace(/^Live · /, ""));
   }
-  if (detailOf) renderDetail();
+  if (turned && !$("home").hidden) return renderList(); // (and tick runs again)
+  redrawAlert();
+  if (!detailOf) return;
+  if (detailOf.view !== "quefix") renderDetail();
+  else { // up to 100 rows, which change only with a new answer, or when this one is live no more
+    quefixSub(now);
+    if (!qfDrawn || quefixSig(now) !== qfDrawn.sig) renderQuefix();
+  }
 }
 
 // ---------- Detail view: what the issue is and what to do ----------
 
 let detailOf = null; // { key, taskId } of the open detail view
-let homeScroll = 0;
 
 function factRow(label, value, cls = "") {
   const row = el("div", `fact ${cls}`.trim());
@@ -481,95 +806,262 @@ function group(title) {
   return el("h3", "group", title);
 }
 
-// QueFix: the out-of-order pairs first, then every window by rank with its position.
+// Why the figures on a page are old: the PC gave no answer, refused this device, or answered with an error.
+function troubleText(l, device, now) {
+  return l.error === "offline" ? reachText(device, l.okAt, now) : appNote({ state: l.error === "token" ? "token" : "error", okAt: l.okAt }, device, now);
+}
+
+let qfDrawn = null; // the QueFix reading on the page, and how it stood when it was drawn: { q, sig }
+let qfWaits = 0; // a new one waits until the finger has left the list
+
+// The line under the PC's name, always in sight: "Live · scanned 8 s ago", "Last reading 12 min ago". It speaks of the reading
+// that is on the page.
+function quefixSub(now) {
+  const st = qfDrawn?.q ? quefixNow(detailOf.key, qfDrawn.q, now) : null;
+  barSub(st ? st.text : "", !!st && st.live);
+}
+
+function quefixSig(now) {
+  const pc = state.pcs.find((p) => p.key === detailOf.key), l = (pc && live.get(pc.key)) || {};
+  const st = pc && l.status?.quefix ? quefixNow(pc.key, l.status.quefix, now) : null;
+  return JSON.stringify([!!pc, st && st.live, st && st.old, pc && quefixWhy(pc, l, st)]);
+}
+
+// Why the reading on the page isn't live, as far as it is known: { text, warn }, or null.
+function quefixWhy(pc, l, st) {
+  const device = pcName(pc), task = l.status && l.status.tasks.find((t) => t.id === QUEFIX_TASK);
+  if (l.error === "offline") {
+    const cause = reachWhy.get(pc.key), hint = setup.reachHint(cause, { device, app: pc.app, here: hereWords() });
+    return { text: cause && cause !== "pc" ? hint : `${device} doesn’t answer. ${hint}`, warn: true };
+  }
+  if (l.error) return { text: doubtText(l.error === "token" ? "token" : "error", pc)[0], warn: true };
+  if (!isFresh(l)) return { text: `Checking with ${device}…` };
+  if (task && task.needsYou) return { text: task.reason || "QueFix needs you on the PC.", warn: true };
+  if (!st || st.live || !st.old) return null; // (a scan made by hand: its age says it all)
+  return { text: `Live is on in TabGod, but ${device} has no newer reading.` };
+}
+
+function quefixName(r) {
+  const who = el("div", "qf-who");
+  who.append(el("span", "qf-name", profileWord(r.name)));
+  if (r.desktop) who.append(el("span", "qf-desk", `Desktop ${r.desktop}`));
+  return who;
+}
+
+// The place as TabGod shows it: an unsure one ends in "?", an unreadable one is just "?".
+function quefixPlace(r) {
+  const place = r.position && r.position !== "?" ? r.position : r.sure ? "–" : "";
+  const p = el("span", "qf-pos", place);
+  if (!r.sure) p.append(el("span", "qf-q", place ? " ?" : "?"));
+  return p;
+}
+
+function quefixItem(r, cls, key, words = "") {
+  const row = el("div", `${cls}${r.near ? " near" : ""}${r.sure ? "" : " unsure"}`);
+  row.dataset.k = key;
+  row.setAttribute("role", "listitem");
+  row.append(quefixName(r), quefixPlace(r));
+  const place = !r.position || r.position === "?" ? "place not read" : r.bar || /%$/.test(r.position) ? `progress ${r.position}` : `queue ${r.position}`;
+  row.setAttribute("aria-label", `${profileWord(r.name)}, ${place}${r.sure || place === "place not read" ? "" : ", not sure"}${r.near ? ", near the front" : ""}${words}${r.desktop ? `, desktop ${r.desktop}` : ""}`);
+  return row;
+}
+
+// Nothing on the page moves while a finger is on it or the list still rolls.
+const ROLL_MS = 300;
+const HELD_MS = 10_000; // (a finger whose lifting was never told doesn't hold the page for ever)
+let rolledAt = 0, fingerAt = 0;
+function setupQuefix() {
+  $("detail-body").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-jump]");
+    const part = b && [...$("detail-body").querySelectorAll("[data-k]")].find((n) => n.dataset.k === b.dataset.jump);
+    if (part) toTop(part);
+  });
+  addEventListener("scroll", () => (rolledAt = Date.now()), { passive: true });
+  $("detail").addEventListener("pointerdown", () => (fingerAt = Date.now()));
+  for (const type of ["pointerup", "pointercancel"]) addEventListener(type, () => (fingerAt = 0));
+  // (a finger that scrolls cancels its pointer, and is still there)
+  $("detail").addEventListener("touchstart", () => (fingerAt = Date.now()), { passive: true });
+  for (const type of ["touchend", "touchcancel"]) addEventListener(type, (e) => (fingerAt = e.touches && e.touches.length ? Date.now() : 0), { passive: true });
+}
+
+// Draws what is new so that the rows in sight stay where they are: most of them keep their height on the screen, and the
+// page is scrolled by what came or went above them. At the very top there is nothing above, and the news shows.
+function keepPlace(body, draw) {
+  if (!(scrollY > 0)) return draw();
+  const top = (n) => n.getBoundingClientRect().top;
+  const bar = $("detail").querySelector(".bar").getBoundingClientRect().bottom;
+  const was = [...body.querySelectorAll(".qf-item")].map((n) => [n, top(n)]).filter(([, y]) => y >= bar && y < innerHeight);
+  draw();
+  const moved = was.filter(([n]) => n.isConnected).map(([n, y]) => top(n) - y).sort((a, b) => a - b);
+  const by = moved.length ? moved[moved.length >> 1] : 0;
+  if (Math.abs(by) >= 1) scrollTo(0, scrollY + by);
+}
+
+// QueFix: is it live, who is near the front, what is out of order and what to do, then every window.
+const FRONT_MAX = 5;
 function renderQuefix() {
-  const body = $("detail-body");
   const pc = state.pcs.find((p) => p.key === detailOf.key);
   const l = (pc && live.get(pc.key)) || {};
-  const q = l.status && l.status.quefix;
+  const q = (l.status && l.status.quefix) || null;
   const now = Date.now();
-  // Short, to fit between Back and the edge on a small phone: "Live · scanned 8 s ago".
-  const age = pc && q ? [q.live && !l.error ? "Live" : "", scannedText(q, now)].filter(Boolean).join(" · ") : "";
-  barSub(age.charAt(0).toUpperCase() + age.slice(1));
-  if (!pc || !q) {
-    const box = el("div", "card nothing");
-    box.append(el("b", null, "QueFix isn’t on any more"),
-      el("span", null, pc ? `TabGod on ${pcName(pc)} shows it while live mode is on, or for 10 minutes after a scan.` : "That PC was removed."));
-    patchChildren(body, [box]);
+  if (qfDrawn && qfDrawn.q && q && (since(fingerAt) < HELD_MS || since(rolledAt) < ROLL_MS)) {
+    clearTimeout(qfWaits);
+    qfWaits = setTimeout(() => detailOf && detailOf.view === "quefix" && renderQuefix(), ROLL_MS);
+    quefixSub(now);
     return;
   }
-  const device = pcName(pc);
-  const nodes = [];
-  const top = el("div", "card detail-top");
-  const line = el("div", "detail-line");
-  line.append(appBadge(pc.app)); // the PC's name is in the top bar
-  const meta = el("div", "detail-meta");
-  if (q.nearCount) meta.append(el("span", "pill near", `${q.nearCount} near front`));
-  meta.append(el("span", q.inOrder ? "pill on" : "pill warn", q.inOrder ? "All in order" : `${q.outOfOrderCount || q.outOfOrder.length} out of order`));
-  // Readings TabGod isn't sure of (shown "?" on the PC too): counted, so a "?" in the list is expected.
-  const unsure = q.rows.filter((r) => !r.sure).length;
-  if (unsure) meta.append(el("span", "pill", `${unsure} not sure (?)`));
-  // Live and how old the scan is are in the top bar; here only when the PC can't be reached.
-  if (l.error) meta.append(el("span", "updated warn", reachText(device, l.okAt, now)));
-  const sum = `${q.windows} ${q.windows === 1 ? "window" : "windows"}${q.desktops ? ` on ${q.desktops} ${q.desktops === 1 ? "desktop" : "desktops"}` : ""}`;
-  top.append(line, el("h2", "detail-task", "QueFix"), el("p", "muted", sum), meta);
-  nodes.push(top);
+  qfDrawn = { q, sig: quefixSig(now) };
+  quefixSub(now);
+  const st = pc && q ? quefixNow(pc.key, q, now) : null;
+  const why = pc ? quefixWhy(pc, l, st) : null;
+  // What it comes down to, and beside it (under it on a phone) every window.
+  const side = el("div", "part"), main = el("div", "part");
+  side.dataset.k = "side";
+  main.dataset.k = "main";
+  const add = (key, node, part = side) => {
+    node.dataset.k = key;
+    part.append(node);
+    return node;
+  };
+  const note = () => why && add("why", el("p", `qf-note${why.warn ? " warn" : ""}`, why.text));
+  if (!q) {
+    note();
+    const task = l.status && !l.error && isFresh(l) && l.status.tasks.find((t) => t.id === QUEFIX_TASK && (t.running || t.needsYou));
+    if (!pc || (isFresh(l) && !l.error)) {
+      const box = add("none", el("div", "card nothing"));
+      if (task) box.append(el("b", null, "No reading yet"), el("span", null, `QueFix is live on ${pcName(pc)}. Its first scan hasn’t ended yet.`));
+      else box.append(el("b", null, "QueFix isn’t on any more"), el("span", null, pc ? `TabGod on ${pcName(pc)} shows it while live mode is on, or for 10 minutes after a scan.` : "That PC was removed."));
+    }
+    patchKeyed($("detail-body"), [side]);
+    return;
+  }
+  const old = st.old ? " old" : "";
+  const top = add("top", el("div", "qf-top"));
+  const tags = el("div", "detail-meta");
+  tags.append(...quefixPills(q, st.old, true));
+  top.append(el("h2", "detail-task", "QueFix"), tags, el("p", "muted", quefixSum(q)));
+  note();
 
-  if (q.outOfOrder.length) {
-    nodes.push(group("Out of order"));
-    const box = el("div", "card qf-pairs");
-    for (const p of q.outOfOrder) box.append(el("div", "qf-pair", pairText(p)));
-    const more = (q.outOfOrderCount || 0) - q.outOfOrder.length;
-    if (more > 0) box.append(el("div", "qf-pair more", `and ${more} more`));
-    nodes.push(box);
+  if (!q.rows.length) {
+    const n = q.windows, on = pcName(pc), box = add("none", el("div", "card nothing"));
+    if (n) box.append(el("b", null, "No number to show yet"), el("span", null, `TabGod found ${n} ${n === 1 ? "window but could read no number in it" : "windows but could read no number in any of them"}. Check on ${on} that ${n === 1 ? "it shows" : "they show"} one.`));
+    else box.append(el("b", null, "No queue window"), el("span", null, `Open one on ${on}: it shows here after TabGod's next scan.`));
   }
 
-  // A plain list in rank order: the profile (its number first and large) and its queue position.
-  const head = el("div", "qf-head");
-  head.append(el("span", null, "Profile"), el("span", null, q.rows.length > 1 ? "Queue, shortest first" : "Queue position"));
-  nodes.push(head);
-  // Greyed like the home row while the PC can't be reached: these are the last known places, not live ones.
-  const list = el("div", `card qf-list${l.error ? " stale" : ""}`);
-  list.setAttribute("role", "list");
-  if (!q.rows.length) list.append(el("p", "muted pad", "No windows listed."));
+  // The names two rows share (one profile, two windows) are told apart by their turn.
+  const keys = new Map(), turn = new Map();
   for (const r of q.rows) {
-    const bad = outOfOrderRow(q, r);
-    const row = el("div", `qf-item${r.near ? " near" : ""}${bad ? " bad" : ""}${r.sure ? "" : " unsure"}`);
-    row.setAttribute("role", "listitem");
-    const num = profileNumber(r.name);
-    const rest = num ? r.name.replace(/\s*\(\d+\)\s*$/, "").replace(/^\s*\d+\s*$/, "") : r.name;
-    const who = el("div", "qf-who");
-    // A name with no profile number is shown smaller than a number, so a long one doesn't fill the row.
-    who.append(el("span", num ? "qf-num" : "qf-num word", num || r.name));
-    if (num && rest) who.append(el("span", "qf-name", rest));
-    const pos = el("div", "qf-right");
-    if (r.near) pos.append(el("span", "qf-near", "near front"));
-    // An unsure reading ends in "?", as on the PC; an unreadable one is just "?".
-    const place = r.position && r.position !== "?" ? r.position : r.sure ? "–" : "";
-    const p = el("span", "qf-pos", place);
-    if (!r.sure) p.append(el("span", "qf-q", place ? " ?" : "?"));
-    pos.append(p);
-    row.append(who, pos);
-    row.setAttribute("aria-label", `Profile ${r.name}, queue position ${r.position || "unknown"}${r.near ? ", near the front" : ""}`
-      + `${r.sure ? "" : ", not sure"}${bad ? ", out of order" : ""}`);
-    list.append(row);
+    const n = (turn.get(r.name) || 0) + 1;
+    turn.set(r.name, n);
+    keys.set(r, `${r.name}#${n}`);
   }
-  nodes.push(list);
-  // TabGod sends at most 100 rows: say so when it counted more windows than the list holds.
-  if (q.windows > q.rows.length && q.rows.length) {
-    nodes.push(el("p", "foot", `Showing ${q.rows.length} of ${q.windows} windows.`));
+  const near = q.rows.filter((r) => r.near);
+  if (near.length) {
+    add("near-h", group("Near the front"));
+    const box = add("near", el("div", `card qf-front${old}`));
+    box.setAttribute("role", "list");
+    for (const r of near.slice(0, FRONT_MAX)) box.append(quefixItem(r, "qf-lead", keys.get(r)));
+    if (q.nearCount > FRONT_MAX || q.nearCount > near.length) {
+      const more = el("p", "qf-more", `and ${q.nearCount - Math.min(near.length, FRONT_MAX)} more`);
+      more.dataset.k = " more";
+      box.append(more);
+    }
   }
-  patchChildren(body, nodes);
+  if (q.order === "out") {
+    add("out-h", group("Out of order"));
+    const box = add("out", el("div", `card qf-pairs${old}`));
+    for (const p of q.outOfOrder) box.append(el("p", "qf-pair", pairText(p)));
+    const more = q.outOfOrderCount - q.outOfOrder.length;
+    if (more > 0) box.append(el("p", "qf-more", q.outOfOrder.length ? `and ${more} more` : `${more} ${more === 1 ? "pair" : "pairs"} of windows`));
+    box.append(el("p", "qf-do", sortText(q, pcName(pc))));
+  }
+  if (q.rows.length) {
+    const head = add("list-h", el("div", "group qf-head"), main);
+    head.append(el("h3", null, "All windows"), el("span", null, quefixSort(q)));
+    const list = add("list", el("div", `card qf-list${old}`), main);
+    list.setAttribute("role", "list");
+    const bad = outOfOrderRows(q);
+    for (const r of q.rows) {
+      if (!r.sure && !list.querySelector(".qf-unsure")) { // (they are the last ones)
+        const why = el("div", "qf-unsure");
+        why.dataset.k = " unsure";
+        why.setAttribute("role", "listitem");
+        why.append(el("b", null, "Not sure"), el("span", null, "TabGod couldn’t read these for certain, so the order leaves them out."));
+        list.append(why);
+      }
+      list.append(quefixItem(r, `qf-item${bad.has(r) ? " bad" : ""}`, keys.get(r), bad.has(r) ? ", out of order" : ""));
+    }
+    if (q.rows.length >= 100 && q.windows > q.rows.length) add("foot", el("p", "foot", `The first ${q.rows.length} of ${q.windows} windows.`), main); // (TabGod sends no more)
+  }
+  keepPlace($("detail-body"), () => patchKeyed($("detail-body"), main.childNodes.length ? [side, main] : [side]));
 }
 
 // The small line under the PC's name in the detail view's top bar, which stays put while a long list scrolls.
-function barSub(text) {
+function barSub(text, live = false) {
   const sub = $("detail-sub");
-  if (sub.textContent !== text) sub.textContent = text;
+  setText(sub, text);
+  sub.classList.toggle("live", live);
   sub.hidden = !text;
 }
 
+// A PC's question answered from here: the same as pressing the button on the PC (clicks: setupDetail). The same
+// buttons in the same order on a task's page and on an alert's, then what came of it.
+function addAnswers(box, question, key, lead = "") {
+  const av = answerView(question, lastAnswer(key));
+  if (av.buttons.length) {
+    if (asks.id !== question.id) asks = { id: question.id, at: Date.now() };
+    if (lead) box.append(el("p", "answer-or", lead));
+    const row = el("div", "answers");
+    for (const b of av.buttons) {
+      const btn = el("button", `btn ${b.answer === "skip" ? "danger" : b.answer === "do_it" ? "" : "ghost"}`.trim(), b.label);
+      btn.type = "button";
+      btn.dataset.answer = b.answer;
+      btn.dataset.q = question.id;
+      row.append(btn);
+    }
+    box.append(row);
+  }
+  if (av.result) box.append(el("p", `answer-result ${av.result.state}`, av.result.text));
+}
+
+// "I'll do it" was sent from here, and the app still waits for that step at the PC. (Once it moves on, that is dealt with.)
+function stepIsYours(key, t) {
+  const was = lastAnswer(key);
+  return !!was && was.state === "ok" && was.answer === "do_it" && (was.count == null || was.count === handled(t));
+}
+
+// An answer can't be taken back, so a tap counts only when it was meant for the question it lands on: not the second
+// tap of a double tap that opened the page, and not a finger that went down before the next question came.
+const SETTLE_MS = 400;
+// (a phone's clock can be put back: a moment that seems still to come has passed)
+const settled = (from) => since(from) >= SETTLE_MS;
+let asks = { id: "", at: 0 }; // the question under the buttons, and since when it is there
+let fingerOn = ""; // the question whose button a finger went down on
+let fingerTimer = 0;
+function setupAnswers(body, send) {
+  body.addEventListener("pointerdown", (e) => {
+    clearTimeout(fingerTimer); // of the tap before this one
+    fingerOn = e.target.closest("[data-answer]")?.dataset.q || "";
+  });
+  body.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-answer]");
+    if (!b || (fingerOn && fingerOn !== b.dataset.q) || !settled(asks.at)) return;
+    send(b.dataset.q, b.dataset.answer);
+  });
+}
+
+// What came of the last answer sent for a task, for as long as it is news.
+const RESULT_MS = 10 * 60_000;
+function lastAnswer(key) {
+  const r = sent.get(key);
+  return r && (r.state === "sending" || since(r.at) < RESULT_MS) ? r : null;
+}
+
 function renderDetail() {
+  holdFocus($("detail-body"), drawDetail);
+}
+
+function drawDetail() {
   if (detailOf.view === "quefix") return renderQuefix();
   barSub("");
   const body = $("detail-body");
@@ -591,52 +1083,52 @@ function renderDetail() {
   const top = el("div", "card detail-top");
   const line = el("div", "detail-line");
   line.append(appBadge(pc.app));
-  const st = taskState(t);
-  const pill = el("span", t.needsYou ? "pill red" : t.running ? "pill on" : "pill", st);
+  // How its app is, as the card on the list says it: what a PC that doesn't answer said last is not what it does now.
+  const how = buildGroups(entries().filter((e) => e.key === pc.key), now, cleared)[0].apps[0].state;
+  const silent = how === "dropped" || how === "offline";
+  const doubt = silent || how === "token" || (how !== "ok" && !t.needsYou);
+  const pill = doubt ? el("span", `pill ${CHIP[how]}`.trim(), GROUP_LABELS[how])
+    : el("span", t.needsYou ? "pill red" : t.running ? "pill on" : "pill", taskState(t));
   const name = el("h2", "detail-task", t.name);
-  const upd = el("span", l.error ? "updated warn" : "updated", l.error ? reachText(device, l.okAt, now)
-    : l.okAt ? `${l.fresh ? "Updated" : "Last known"} ${agoText(now - l.okAt)}` : "");
+  const upd = el("span", l.error ? "updated warn" : "updated", silent && l.okAt ? `Last seen ${agoText(now - l.okAt)}` : l.error ? troubleText(l, device, now)
+    : l.okAt ? `${isFresh(l) ? "Updated" : "Last known"} ${agoText(now - l.okAt)}` : "");
   top.append(line, name);
   const meta = el("div", "detail-meta");
   meta.append(pill, upd);
   top.append(meta);
   nodes.push(top);
+  if (how !== "ok" && (doubt || l.error)) {
+    const c = el("div", how === "connecting" ? "card todo calm" : "card todo");
+    for (const s of doubtText(how, pc, t)) c.append(el("p", null, s));
+    nodes.push(c);
+  }
 
   const wrong = whatsWrong(pc.app, t, now);
   if (wrong) {
     nodes.push(group("What's wrong"));
     const box = el("div", "card wrong");
-    box.append(el("p", "wrong-title", wrong.title));
+    box.append(el("p", "wrong-title", whole(wrong.title)));
     if (wrong.kind && wrong.kind.toLowerCase() !== wrong.title.toLowerCase()) box.append(el("p", "wrong-kind", wrong.kind));
     for (const [k, v] of wrong.facts) box.append(factRow(k, v));
     nodes.push(box);
     nodes.push(group("What to do"));
     const todo = el("div", "card todo");
-    todo.append(el("p", null, whatToDo(pc.app, t, device)));
-    // The PC's question, answered from here: the same as pressing the button on the PC (clicks: setupDetail).
-    const av = answerView(t.detail && t.detail.question, sent.get(`${pc.key}/${t.id}`) || null);
-    if (av.buttons.length) {
-      todo.append(el("p", "answer-or", "Or answer from here:"));
-      const row = el("div", "answers");
-      for (const b of av.buttons) {
-        const btn = el("button", `btn ${b.answer === "skip" ? "danger" : b.answer === "do_it" ? "" : "ghost"}`.trim(), b.label);
-        btn.type = "button";
-        btn.dataset.answer = b.answer;
-        btn.dataset.q = t.detail.question.id;
-        row.append(btn);
-      }
-      todo.append(row);
-    }
-    if (av.result) todo.append(el("p", `answer-result ${av.result.state}`, av.result.text));
+    todo.append(el("p", null, whole(whatToDo(pc.app, t, device))));
+    addAnswers(todo, t.detail && t.detail.question, `${pc.key}/${t.id}`, "Or answer from here:");
     nodes.push(todo);
-  } else {
-    const ok = el("div", "card todo calm");
-    ok.append(el("p", null, t.running ? "Nothing needed from you right now. It carries on by itself." : "Nothing needed from you right now."));
-    const av = answerView(null, sent.get(`${pc.key}/${t.id}`) || null); // what came of an answer sent from here
-    if (av.result) ok.append(el("p", `answer-result ${av.result.state}`, av.result.text));
+  } else if (!doubt) {
+    const was = lastAnswer(`${pc.key}/${t.id}`);
+    const unsure = !!was && was.state === "error" && was.why === "lost";
+    const yours = !!was && was.state === "ok" && was.answer === "do_it"; // the app waits for that step
+    const over = yours && !stepIsYours(`${pc.key}/${t.id}`, t);
+    const ok = el("div", yours && !over ? "card todo" : "card todo calm");
+    ok.append(el("p", null, yours && !over ? `Do the step on ${device}.` : unsure ? `Nothing needed from you right now, though ${device} never confirmed your answer.`
+      : t.running ? "Nothing needed from you right now. It carries on by itself." : "Nothing needed from you right now."));
+    if (!over && !(was && was.why)) addAnswers(ok, null, `${pc.key}/${t.id}`); // what came of an answer sent from here
     nodes.push(ok);
   }
 
+  const first = nodes.splice(0); // what it is and what to do; beside it on a wide screen: how far it is, and what went wrong
   nodes.push(group("Progress"));
   const prog = el("div", "card progress");
   const tiles = el("div", "tiles");
@@ -648,33 +1140,59 @@ function renderDetail() {
   prog.append(tiles, progressBar(t));
   const rt = rowTime(t, now, l.fetchedAt);
   prog.append(factRow("Time left", rt.left ? (rt.left === "learning the form" || /^under /.test(rt.left) ? rt.left : `about ${rt.left}`) : t.left === 0 ? (pc.app === "anyphone" ? "none: all done" : "none: everyone is done") : "not known yet"));
-  if (rt.by) prog.append(factRow("Finish", rt.by.replace(/^done by /, "about ")));
+  if (rt.by) prog.append(factRow("Finish", rt.by.replace(/^by /, "about ")));
   // AnyPhone counts SIMs and texts, not people.
   prog.append(factRow(pc.app === "anyphone" ? "Per item" : "Per person", t.perPersonSeconds != null ? `about ${perPersonText(t.perPersonSeconds)}` : "not known yet"));
   nodes.push(prog);
 
-  nodes.push(group("Recent problems"));
+  const second = nodes.splice(0);
   const rec = el("div", "card recent");
   const recent = (t.detail && t.detail.recent) || [];
-  if (!recent.length) {
-    rec.append(el("p", "muted pad", t.detail ? "None reported." : `None reported. ${APP_NAMES[pc.app] || "The app"} on ${device} doesn't send them yet.`));
-  }
+  if (t.detail) nodes.push(group("Recent problems"), rec); // (an app that sends none has nothing to say here)
+  if (!recent.length) rec.append(el("p", "muted pad", "None reported."));
   for (const p of recent) {
     const row = el("div", "problem");
     const head = el("div", "problem-head");
-    head.append(el("span", p.result === "skipped" ? "chip" : "chip red", p.result === "skipped" ? "Skipped" : "Failed"),
+    head.append(el("span", p.result === "skipped" ? "pill" : "pill bad", p.result === "skipped" ? "Skipped" : "Failed"),
       el("span", "problem-at", p.at != null ? whenText(p.at, now) : ""));
     row.append(head, el("p", null, p.reason || "No reason given."));
     rec.append(row);
   }
-  nodes.push(rec);
   // Rebuilt every second for the countdowns, but only changed text reaches the page (lib/patch.mjs).
-  patchChildren(body, nodes);
+  patchChildren(body, inParts(first, second, ...(nodes.length ? [nodes] : [])));
+}
+
+const toTop = (n) => n.scrollIntoView({ block: "start", behavior: calm.matches ? "auto" : "smooth" });
+
+// Side by side on a wide screen, one under the other on a phone.
+function inParts(...parts) {
+  return parts.map((nodes) => {
+    const box = el("div", "part");
+    box.append(...nodes);
+    return box;
+  });
+}
+
+// What a run's page says while its PC gives no fresh answer (state: buildGroups), and what to do about it.
+function doubtText(how, pc, t) {
+  const device = pcName(pc), app = APP_NAMES[pc.app] || "the app";
+  if (how === "token") return [`${device} answers, but no longer knows this device. On ${device}, open ${app}'s Settings, Pair a phone, then tap Pair again on the list here.`];
+  if (how === "error") return [`${app} on ${device} answered with an error. If this stays, restart it there.`];
+  if (how === "connecting") return [`Checking with ${device}…`];
+  const why = reachWhy.get(pc.key);
+  const mid = how === "dropped" && (t.running || t.needsYou) && why !== "network" && why !== "tailscale"; // (off here: nothing is known of the PC)
+  return [mid ? `${device} stopped answering in the middle of this run. Below is what it said last.`
+    : `No answer from ${device}. Below is what it said last.`, setup.reachHint(why, { device, app: pc.app, here: hereWords() })];
 }
 
 function openDetail(key, taskId, view = "task", push = true, back = false) {
-  detailOf = { key, taskId, view };
   const pc = state.pcs.find((p) => p.key === key);
+  // Live mode's own task, as alerts and older entries name it, is the QueFix list.
+  if (taskId === QUEFIX_TASK && pc && pc.app === "tabgod") [taskId, view] = ["", "quefix"];
+  detailOf = { key, taskId, view };
+  $("detail").classList.toggle("qf-page", view === "quefix");
+  qfDrawn = null;
+  asks = { id: "", at: 0 };
   $("detail-title").textContent = pc ? pcName(pc) : view === "quefix" ? "QueFix" : "Details"; // which PC, always
   renderDetail();
   show("detail", back);
@@ -705,9 +1223,24 @@ function remember(id, args) {
   }
 }
 
+let wentBack = 0; // history.back() was asked for and hasn't happened yet: a second tap would leave the app
+let cameBack = 0; // when it did: the second tap of a double tap would go back from the next screen too
 function goBack() {
-  if (history.state && history.state.lmk) history.back(); // the screen closes through popstate
-  else toHome();
+  if (since(wentBack) < 1000 || since(cameBack) < SETTLE_MS) return;
+  if (history.state && history.state.lmk) {
+    wentBack = Date.now();
+    history.back(); // the screen closes through popstate
+  } else toHome();
+}
+
+// The list in place of the screen that is open, without a tap on Back: this history entry is the list's from now on.
+function listInstead() {
+  show("home", true);
+  try {
+    history.replaceState(null, "");
+  } catch {
+    // no history here
+  }
 }
 
 function toHome() {
@@ -719,17 +1252,34 @@ function toHome() {
 
 // The alert page open: its id, "" for the list of recent alerts, null for neither.
 let alertOf = null;
+let alertRec = null; // the alert drawn on that page
+
+// A paired app by its PC's id: the app asked for, else another one on that PC (sameApp tells which it was: a task or a
+// question belongs to its own app only).
+// (`name`: the PC's, for two PCs with one id, see machineOf.)
+function pcWith(id, app, name = "") {
+  if (!id) return null;
+  const all = state.pcs.filter((p) => p.pc === id && p.app === app);
+  return all.find((p) => name && pcName(p) === name) || all[0] || state.pcs.find((p) => p.pc === id) || null;
+}
+const sameApp = (pc, app) => !!pc && (!app || pc.app === app);
 
 // The paired PC an alert came from, if this device still has it.
-function pcOfAlert(rec) {
-  if (!rec || !rec.pc) return null;
-  return state.pcs.find((p) => p.pc === rec.pc && p.app === rec.app) || state.pcs.find((p) => p.pc === rec.pc) || null;
+const pcOfAlert = (rec) => (rec ? pcWith(rec.pc, rec.app, rec.pcName) : null);
+
+// Whether the PC has said, since the alert came, that it no longer asks its question (answered there, or moved on).
+function questionOver(pc, rec) {
+  const l = live.get(pc.key);
+  if (!isFresh(l) || l.error || l.askedAt <= rec.got) return false;
+  const t = l.status.tasks.find((x) => x.id === rec.task);
+  return !(t && t.detail && t.detail.question && t.detail.question.id === rec.question);
 }
 
-function fact(label, value) {
-  const r = el("div", "fact");
-  r.append(el("span", "fact-label", label), el("span", "fact-value", value));
-  return r;
+// Whether a scan that ended after that QueFix alert was sent found the windows in order. Both times are the PC's clock.
+function backInOrder(pc, rec) {
+  const l = live.get(pc.key);
+  const q = isFresh(l) && !l.error && l.status.quefix;
+  return !!q && q.order === "in" && !!rec.at && q.scannedAt > rec.at && !l.status.tasks.some((t) => t.id === QUEFIX_TASK && t.needsYou);
 }
 
 function alertTime(rec) {
@@ -737,66 +1287,91 @@ function alertTime(rec) {
   return `${whenText(t, Date.now())} · ${agoText(Date.now() - t)}`;
 }
 
-// The screen opens at once (so a tap always lands on it), and fills in when the device's store has answered.
-async function openAlert(id, push = true, back = false) {
+// The screen opens at once (so a tap always lands on it), and fills in when the device's store has answered. `from`: what
+// the tap itself said (wantOpen): an alert that couldn't be kept here still leads to its task.
+async function openAlert(id, push = true, back = false, from = null) {
   alertOf = id;
   detailOf = null;
-  $("alert-title").textContent = "Alert";
-  $("alert-sub").hidden = true;
-  $("alert-body").replaceChildren();
+  asks = { id: "", at: 0 };
+  if (!alertRec || alertRec.id !== id) {
+    alertRec = null;
+    $("alert-title").textContent = "Alert";
+    $("alert-sub").hidden = true;
+    const c = el("div", "card todo calm");
+    c.append(el("p", null, "Loading…"));
+    $("alert-body").replaceChildren(c);
+  }
   show("alert", back);
   if (push) remember("alert", { id });
   const rec = await alerts.getAlert(id);
   if (alertOf !== id) return; // another screen was opened meanwhile
+  if (!rec && from && pcWith(from.pc, from.app)) {
+    pendingOpen = wantOpen({ ...from, alert: "", reply: null });
+    listInstead();
+    tryOpen();
+    refresh(true);
+    return;
+  }
   renderAlert(rec);
   if (rec && !rec.read) alerts.markRead(id).then(unreadDot);
 }
 
+// The open alert again: how long ago it was, and whether its PC still asks.
+function redrawAlert() {
+  if (alertOf && alertRec && !$("alert").hidden) renderAlert(alertRec);
+}
+
 function renderAlert(rec) {
-  const body = $("alert-body");
-  body.replaceChildren();
-  $("alert-sub").hidden = true;
+  holdFocus($("alert-body"), () => drawAlert(rec));
+}
+
+function drawAlert(rec) {
+  alertRec = rec;
+  const body = [];
   if (!rec) {
     $("alert-title").textContent = "Alert";
+    $("alert-sub").hidden = true;
     const c = el("div", "card todo calm");
     c.append(el("p", null, "This alert isn't on this device any more. It may have been cleared, or it came before this version of Let Me Know."));
-    body.append(c, allAlertsButton());
+    $("alert-body").replaceChildren(c, allAlertsButton());
     return;
   }
-  $("alert-title").textContent = alerts.kindLabel(rec);
-  $("alert-sub").textContent = alerts.sourceText(rec);
+  setText($("alert-title"), alerts.kindLabel(rec));
+  setText($("alert-sub"), alerts.sourceText(rec));
   $("alert-sub").hidden = false;
 
   const head = el("div", "card an-head");
-  const chip = el("span", `chip ${alerts.kindTone(rec)}`.trim(), alerts.kindLabel(rec));
-  head.append(chip, el("h3", "an-title", rec.title), el("p", "an-text", rec.body));
-  body.append(head);
-
-  body.append(group("What to do"));
-  const todo = el("div", `card todo${rec.kind === "needs_you" || rec.kind === "failed" ? "" : " calm"}`);
-  todo.append(el("p", null, alerts.todoText(rec)));
   const pc = pcOfAlert(rec);
-  if (pc && rec.kind === "needs_you" && rec.task && rec.question && rec.answers.length) {
-    const row = el("div", "answers");
-    for (const a of rec.answers) {
-      const btn = el("button", `btn ${a === "skip" ? "danger" : a === "do_it" ? "" : "ghost"}`.trim(), LABELS[a] || a);
-      btn.type = "button";
-      btn.addEventListener("click", () => {
-        sendAnswer(pc, rec.task, rec.question, a);
-        pendingOpen = { pc: rec.pc, app: rec.app, task: rec.task, reply: null, alert: "", until: Date.now() + 30_000 };
-        refresh();
-      });
-      row.append(btn);
-    }
-    todo.append(row);
+  const mine = sameApp(pc, rec.app);
+  const question = mine && rec.kind === "needs_you" && rec.task && rec.question && rec.answers.length > 0;
+  const over = question && questionOver(pc, rec);
+  const was = question ? lastAnswer(`${pc.key}/${rec.task}`) : null;
+  const task = over && live.get(pc.key).status.tasks.find((x) => x.id === rec.task);
+  const yours = !!task && !!was && was.question === rec.question && stepIsYours(`${pc.key}/${rec.task}`, task);
+  const chip = el("span", `pill ${over ? "" : alerts.kindTone(rec)}`.trim(), alerts.kindLabel(rec));
+  head.append(chip, el("h3", "an-title", rec.title), el("p", "an-text", rec.body));
+  const top = [head];
+  body.push(group("What to do"));
+  const sorted = mine && alerts.isQuefix(rec) && rec.kind === "needs_you" && backInOrder(pc, rec);
+  const todo = el("div", `card todo${yours || !over && !sorted && (rec.kind === "needs_you" || rec.kind === "failed") ? "" : " calm"}`);
+  const asksThis = { id: rec.question, answers: rec.answers };
+  const mute = !!was && was.question === rec.question && !!was.why; // it failed, in this device's own words: over is all there is to say
+  const buttons = !!question && answerView(asksThis, lastAnswer(`${pc.key}/${rec.task}`)).buttons.length > 0;
+  todo.append(el("p", null, yours ? `Do the step on ${pcName(pc)}.` : over ? `Nothing to do now: ${pcName(pc)} isn't asking this any more${mute && was.why === "lost" ? ", though it never confirmed your answer" : ""}.` : sorted ? `Nothing to do now: the last scan on ${pcName(pc)} found the windows in order.` : alerts.todoText(rec, buttons, rec.kind === "queue" ? !!pc : !!(mine && rec.task))));
+  if (question) {
+    if (!over) addAnswers(todo, asksThis, `${pc.key}/${rec.task}`);
+    else if (was && was.question === rec.question && !mute && (yours || was.state !== "ok" || was.answer !== "do_it")) addAnswers(todo, null, `${pc.key}/${rec.task}`); // what came of it
   }
-  body.append(todo);
+  body.push(todo);
 
   // Ways into what sent it: the task or PC here, and the sender's own link.
   const go = el("div", "an-go");
   if (pc) {
-    const label = rec.kind === "queue" ? "Open QueFix" : rec.task ? "Open this task" : `Open ${pcName(pc)}`;
-    go.append(button(label, "btn wide", () => openFromAlert(pc, rec)));
+    const label = alerts.isQuefix(rec) && pc.app === "tabgod" ? "Open QueFix" : rec.task && mine ? "Open this task" : `Open ${pcName(pc)}`;
+    const b = el("button", question && !over ? "btn ghost wide" : "btn wide", label); // one main button on the page
+    b.type = "button";
+    b.dataset.go = "task"; // clicks: setupAlerts
+    go.append(b);
   }
   if (rec.url) {
     const a = el("a", "btn ghost wide", `Open ${alerts.appName(rec.app)}`);
@@ -805,63 +1380,75 @@ function renderAlert(rec) {
     a.rel = "noopener";
     go.append(a);
   }
-  if (go.childNodes.length) body.append(go);
+  if (go.childNodes.length) body.push(go);
 
-  body.append(group("Details"));
+  const first = body.splice(0);
+  body.push(group("Details"));
   const facts = el("div", "card an-facts");
-  facts.append(fact("App", alerts.appName(rec.app)));
-  if (rec.pcName || pc) facts.append(fact("PC", rec.pcName || pcName(pc)));
-  if (rec.taskName) facts.append(fact(rec.app === "anyphone" ? "Job" : "Task", rec.taskName));
-  facts.append(fact("When", alertTime(rec)));
-  if (rec.at && Math.abs(rec.got - rec.at) > 120_000) facts.append(fact("Arrived", whenText(rec.got, Date.now())));
-  body.append(facts);
-  if (rec.pc && !pc) body.append(el("p", "foot", "That PC isn't paired with this device now, so its live view can't open from here."));
-  body.append(allAlertsButton());
+  facts.append(factRow("App", alerts.appName(rec.app)));
+  if (rec.pcName || pc) facts.append(factRow("PC", rec.pcName || pcName(pc)));
+  if (rec.taskName) facts.append(factRow(rec.app === "anyphone" ? "Job" : "Task", rec.taskName));
+  facts.append(factRow("When", alertTime(rec)));
+  if (rec.at && Math.abs(rec.got - rec.at) > 120_000) facts.append(factRow("Arrived", whenText(rec.got, Date.now())));
+  body.push(facts);
+  if (rec.pc && !pc) body.push(el("p", "foot", "That PC isn't paired with this device now, so its live view can't open from here."));
+  body.push(allAlertsButton());
+  patchChildren($("alert-body"), inParts(top, first, body));
 }
 
 // The task's live page when the PC still shows it; else the list, at that PC's card (tryOpen), as a new history
 // entry so Back comes back to the alert.
 function openFromAlert(pc, rec) {
-  const task = rec.kind === "queue" ? "quefix" : rec.task;
+  if (alerts.isQuefix(rec) && pc.app === "tabgod") {
+    openDetail(pc.key, "", "quefix"); // it says itself when QueFix isn't on any more
+    refresh(true);
+    return;
+  }
+  const task = sameApp(pc, rec.app) ? rec.task : "";
   const l = live.get(pc.key);
-  const t = task && task !== "quefix" && l && l.status && l.status.tasks.find((x) => x.id === task);
+  const t = task && l && l.status && l.status.tasks.find((x) => x.id === task);
   if (t) return openDetail(pc.key, t.id);
-  if (task === "quefix" && l && l.status && l.status.quefix) return openDetail(pc.key, "", "quefix");
-  alertOf = null;
+  pendingOpen = wantOpen({ pc: rec.pc, app: pc.app, task, name: pcName(pc) });
   show("home");
   try {
     history.pushState(null, "");
   } catch {
     // no history here
   }
-  pendingOpen = { pc: rec.pc, app: rec.app, task, reply: null, alert: "", until: Date.now() + 30_000 };
-  refresh();
+  tryOpen();
+  refresh(true);
 }
 
 function allAlertsButton() {
-  return button("All recent alerts", "btn ghost wide an-all", () => openAlertList());
+  const b = el("button", "btn ghost wide an-all", "All recent alerts");
+  b.type = "button";
+  b.dataset.go = "all"; // clicks: setupAlerts
+  return b;
 }
 
-async function openAlertList(push = true, back = false, quiet = false) {
+async function openAlertList(push = true, back = false) {
   alertOf = "";
-  detailOf = null;
-  if (!quiet) {
-    show("alerts", back);
-    if (push) remember("alerts");
-  }
+  show("alerts", back);
+  if (push) remember("alerts");
+  await fillAlertList();
+}
+
+// The list as the device's store has it now, if it is the screen that is open.
+async function fillAlertList() {
   const list = await alerts.listAlerts();
-  if (alertOf !== "") return;
+  if (alertOf !== "" || $("alerts").hidden) return;
   renderAlertList(list);
+  if (list.length) store.saveAlertsSeen(Math.max(...list.map(alerts.orderOf)));
+  showUnread(list);
 }
 
 function renderAlertList(list) {
   const body = $("alerts-body");
-  body.replaceChildren();
   $("alerts-clear").hidden = !list.length;
   if (!list.length) {
     const c = el("div", "card todo calm");
     c.append(el("p", null, "No alerts yet. Alerts that arrive on this device show here, newest first."));
-    body.append(c);
+    body.replaceChildren(c);
     return;
   }
   const card = el("div", "card an-list");
@@ -869,29 +1456,51 @@ function renderAlertList(list) {
   for (const rec of list) {
     const b = el("button", `an-row${rec.read ? "" : " unread"}`);
     b.type = "button";
+    b.dataset.alert = rec.id; // clicks: setupAlerts
     const top = el("span", "an-row-top");
-    top.append(el("span", `chip ${alerts.kindTone(rec)}`.trim(), alerts.kindLabel(rec)),
+    top.append(el("span", `pill ${alerts.kindTone(rec)}`.trim(), alerts.kindLabel(rec)),
       el("span", "an-row-at", whenText(rec.at || rec.got, now)));
     b.append(top, el("span", "an-row-title", rec.title), el("span", "an-row-body", rec.body),
       el("span", "an-row-src", alerts.sourceText(rec)));
-    b.addEventListener("click", () => openAlert(rec.id));
     card.append(b);
   }
-  body.append(card);
-  body.append(el("p", "foot", "Kept on this device only. The newest 200 are kept."));
+  // Changed in place, so the keyboard's place stays; read further down, a new alert on top moves nothing in sight.
+  const read = !$("alerts").hidden && scrollY > 0 ? document.documentElement.scrollHeight - scrollY : 0;
+  holdFocus(body, () => patchChildren(body, [card, el("p", "foot", "Kept on this device only. The newest 200 are kept.")]));
+  if (read) scrollTo(0, document.documentElement.scrollHeight - read);
 }
 
 async function unreadDot() {
-  const list = await alerts.listAlerts();
-  const n = list.filter((r) => !r.read).length;
+  showUnread(await alerts.listAlerts());
+}
+
+// The bell's dot: alerts that came since the list was last looked at and haven't been opened.
+function showUnread(list) {
+  const seen = store.loadAlertsSeen();
+  const n = list.filter((r) => !r.read && alerts.orderOf(r) > seen).length;
   $("alerts-unread").hidden = !n;
   $("open-alerts").setAttribute("aria-label", n ? `Recent alerts, ${n} new` : "Recent alerts");
 }
 
 function setupAlerts() {
+  $("alerts-body").addEventListener("click", (e) => {
+    const row = e.target.closest("[data-alert]");
+    if (row) openAlert(row.dataset.alert);
+  });
+  $("alert-body").addEventListener("click", (e) => {
+    const to = e.target.closest("[data-go]")?.dataset.go;
+    const pc = pcOfAlert(alertRec);
+    if (to === "all") openAlertList();
+    else if (to && pc) openFromAlert(pc, alertRec);
+  });
+  setupAnswers($("alert-body"), (question, answer) => {
+    const pc = pcOfAlert(alertRec);
+    if (sameApp(pc, alertRec?.app)) sendAnswer(pc, alertRec.task, question, answer);
+  });
   $("alerts-clear").addEventListener("click", async () => {
-    if (!confirm("Clear every alert kept on this device?")) return;
+    if (!(await ask({ title: "Clear all alerts?", text: "Every alert kept on this device goes. The PCs aren't told.", yes: "Clear", danger: true }))) return;
     await alerts.clearAlerts();
+    store.saveAlertsSeen(0); // the worker numbers from the start again
     renderAlertList([]);
     unreadDot();
   });
@@ -902,37 +1511,54 @@ function setupAlerts() {
 
 // Sends one answer (a tap here, or an alert's button) and shows what came of it on that task's detail view. The PC
 // takes a question's first answer only; a second tap while one is on its way does nothing.
+const handled = (t) => (t.done || 0) + (t.failed || 0);
 async function sendAnswer(pc, taskId, question, answer) {
   const key = `${pc.key}/${taskId}`;
-  const was = sent.get(key);
+  const t = live.get(pc.key)?.status?.tasks.find((x) => x.id === taskId);
+  const count = t ? handled(t) : null; // once it moves on, the answer is dealt with
+  const was = lastAnswer(key);
   if (was && was.question === question && (was.state === "sending" || was.state === "ok")) return;
-  sent.set(key, { question, answer, state: "sending", text: "Sending…" });
-  if (detailOf) renderDetail();
-  let res;
+  const draw = () => {
+    if (detailOf) renderDetail();
+    redrawAlert();
+  };
+  sent.set(key, { question, answer, state: "sending", text: "Sending…", at: Date.now(), count });
+  draw();
+  let res, why = ""; // why: it failed and the PC said nothing about it: "lost" (no reply came) or "failed"
   try {
     res = resultOf(answer, { data: await pcApi.answer(pc, question, answer) }, pcName(pc));
   } catch (e) {
-    res = resultOf(answer, { error: e }, pcName(pc));
+    res = resultOf(answer, { error: e }, pcName(pc), navigator.onLine === false ? hereWords() : "");
+    if (!e.data?.message) why = e.kind === "offline" ? "lost" : "failed";
   }
-  sent.set(key, { question, answer, state: res.ok ? "ok" : "error", text: res.text });
+  sent.set(key, { question, answer, state: res.ok ? "ok" : "error", text: res.text, why, at: Date.now(), count });
   $("announce").textContent = res.text;
   render();
-  refresh();
+  refresh(true);
 }
 
-function answerTap(e) {
-  const b = e.target.closest("[data-answer]");
-  if (!b || !detailOf) return;
-  const pc = state.pcs.find((p) => p.key === detailOf.key);
-  if (pc) sendAnswer(pc, detailOf.taskId, b.dataset.q, b.dataset.answer);
+function answerTask(question, answer) {
+  const pc = detailOf && state.pcs.find((p) => p.key === detailOf.key);
+  if (pc) sendAnswer(pc, detailOf.taskId, question, answer);
 }
 
 function setupDetail() {
   $("detail-back").addEventListener("click", goBack);
   // One listener for the answer buttons: the view is patched in place every second, so its nodes carry none.
-  $("detail-body").addEventListener("click", answerTap);
+  setupAnswers($("detail-body"), answerTask);
+  // (a touch's click comes a moment after its pointerup)
+  for (const type of ["pointerup", "pointercancel"]) {
+    addEventListener(type, () => {
+      clearTimeout(fingerTimer);
+      fingerTimer = setTimeout(() => (fingerOn = ""), 500);
+    });
+  }
   // Back (or forward) lands on an entry: show the screen it names, as it was.
   addEventListener("popstate", (e) => {
+    if (wentBack) cameBack = Date.now();
+    wentBack = 0;
+    endAsk(false); // the question was about the screen being left
+    if ($("whatsnew").open && newsModal) closeDialog($("whatsnew"));
     const to = nav.screenFor(e.state, state.pcs.map((p) => p.key));
     if (to.screen === "alert" || to.screen === "alerts") {
       detailOf = null;
@@ -955,7 +1581,9 @@ function setupDetail() {
     } else toHome();
   });
   addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && $("home").hidden) goBack();
+    if (e.key !== "Escape" || $("ask").open || $("updating").open) return; // their own Esc: the "cancel" event
+    if ($("whatsnew").open) closeDialog($("whatsnew"));
+    else if ($("home").hidden) goBack();
   });
 }
 
@@ -963,6 +1591,12 @@ function setupDetail() {
 
 // An alert's tap opens ./?pc=<pc id>&app=<app>&task=<task id> (or tells the open app the same by message).
 let pendingOpen = readOpenParams();
+
+// What a tap asks to see. `at`: only an answer the PC gave to a call made after it can say that a task isn't there.
+// `name`: the PC's, when another PC has the same id (machineOf).
+function wantOpen({ pc = "", app = "", task = "", reply = null, alert = "", name = "" }) {
+  return { pc, app, task, reply, alert, name, at: Date.now(), until: Date.now() + 30_000, shown: false };
+}
 
 function readOpenParams() {
   const q = new URLSearchParams(location.search);
@@ -973,64 +1607,86 @@ function readOpenParams() {
     // the address keeps its query: harmless
   }
   // An alert's answer button (Skip this person, I'll do it, Retry) adds &q=<question>&answer=<answer>: sent once.
-  return { pc: q.get("pc") || "", app: q.get("app") || "", task: q.get("task") || "", reply: answerFromParams(q),
-    alert: q.get("alert") || "", until: Date.now() + 30_000 };
+  return wantOpen({ pc: q.get("pc") || "", app: q.get("app") || "", task: q.get("task") || "", reply: answerFromParams(q),
+    alert: q.get("alert") || "" });
 }
 
 function tryOpen() {
   const o = pendingOpen;
   if (!o) return;
+  const pc = pcWith(o.pc, o.app, o.name);
+  if (pc && o.alert && !o.name && !o.lookedUp && machineOf(pc) !== pc.pc) {
+    o.lookedUp = "asked"; // two PCs with that id: the alert says which one by its name
+    alerts.getAlert(o.alert).then((rec) => {
+      Object.assign(o, { name: rec?.pcName || "", lookedUp: "done" });
+      tryOpen();
+    });
+  }
+  if (o.lookedUp === "asked") return;
+  const mine = sameApp(pc, o.app);
   // A plain tap opens that alert's own page, which works whatever the PC says now. An answer button goes on to the
-  // task below, as before.
-  if (o.alert && !o.reply) {
+  // task below, unless the app it is for isn't paired here any more: then the alert's page says so.
+  if (o.alert && (!o.reply && !o.replied || !mine)) {
     pendingOpen = null;
-    openAlert(o.alert);
+    openAlert(o.alert, true, false, o);
     return;
   }
-  const pc = state.pcs.find((p) => p.pc === o.pc && p.app === o.app) || state.pcs.find((p) => p.pc === o.pc);
   if (!pc) {
     pendingOpen = null;
     return;
   }
-  if (o.reply && o.task) {
+  if (o.reply && o.task && mine) {
     const { question, answer } = o.reply;
     o.reply = null;
+    o.replied = true;
     sendAnswer(pc, o.task, question, answer); // the PC says whether the question is still open
   }
   const l = live.get(pc.key);
-  // A QueFix alert (task "quefix") opens the QueFix list while TabGod still shows it.
-  if (o.task === "quefix" && l && l.status && l.status.quefix) {
+  // A QueFix alert (task "quefix") opens QueFix, whatever it shows by now.
+  if (o.task === QUEFIX_TASK && pc.app === "tabgod") {
     pendingOpen = null;
     if (!detailOf || detailOf.key !== pc.key || detailOf.view !== "quefix") openDetail(pc.key, "", "quefix");
     return;
   }
-  const t = o.task && l && l.status && l.status.tasks.find((x) => x.id === o.task);
+  const t = mine && o.task && l && l.status && l.status.tasks.find((x) => x.id === o.task);
   if (t) {
     pendingOpen = null;
     if (!detailOf || detailOf.key !== pc.key || detailOf.taskId !== t.id) openDetail(pc.key, t.id);
     return;
   }
-  // No such task (or none named): show the PC's card once it has answered, or failed to.
-  if ((l && (l.fresh || l.error)) || Date.now() > o.until) {
+  // No such task (or none named): show the PC's card, and stop looking once the PC has been asked since the tap.
+  const known = isFresh(l) && !l.error;
+  const done = (l && l.askedAt >= o.at) || (!o.task && known) || Date.now() > o.until;
+  if (done) {
     pendingOpen = null;
-    if (detailOf) closeDetail();
-    const card = [...document.querySelectorAll("#list [data-group]")].find((n) => n.dataset.group === `id:${pc.pc}`);
+    if (o.replied && o.alert) return void openAlert(o.alert); // its page says what came of the answer
+    if ($("home").hidden) listInstead();
+  }
+  if (!o.shown && !$("home").hidden && (done || known)) {
+    o.shown = true;
+    const card = [...document.querySelectorAll("#list [data-group]")].find((n) => n.dataset.group === `id:${machineOf(pc)}`);
     if (card) {
-      card.scrollIntoView({ block: "start", behavior: "smooth" });
+      toTop(card);
       card.classList.add("flash");
       setTimeout(() => card.classList.remove("flash"), 1600);
     }
   }
 }
 
+let needsKept = ""; // what the worker was last told (store.saveNeeds)
 function badge() {
-  const n = needsYouCount(state.pcs.map((p) => {
-    const l = live.get(p.key);
-    return l && !l.error ? l.status : null;
-  }));
+  const seen = (p) => (live.get(p.key)?.error ? null : live.get(p.key)?.status) || null;
+  const n = needsYouCount(state.pcs.map(seen));
+  const tasks = {};
+  for (const p of state.pcs) for (const t of seen(p)?.tasks || []) if (t.needsYou) tasks[`${p.app}|${p.pc}|${t.id}`] = true;
+  if (asked && JSON.stringify(tasks) !== needsKept) {
+    needsKept = JSON.stringify(tasks);
+    store.saveNeeds({ at: Date.now(), tasks });
+  }
   try {
-    if (n && navigator.setAppBadge) navigator.setAppBadge(n);
-    else if (navigator.clearAppBadge) navigator.clearAppBadge();
+    // (it can also be refused a moment later: no alerts allowed, no badge)
+    if (n && navigator.setAppBadge) navigator.setAppBadge(n)?.catch(() => {});
+    else if (navigator.clearAppBadge) navigator.clearAppBadge()?.catch(() => {});
   } catch {
     // no badge support
   }
@@ -1042,13 +1698,17 @@ function badge() {
 
 // ---------- Fetching ----------
 
+// Whether that PC still has the token it had when a call went out: paired again meanwhile, what the call says about
+// tokens is about the pairing before.
+const holdsToken = (pc) => state.pcs.some((p) => p.key === pc.key && p.token === pc.token);
+
 // An API call with the PC's token as it is now in the store, falling back to the old token while a rotation is
 // unconfirmed (lib/tokens.mjs). Whatever that settles is kept.
 function authed(fn) {
   return async (pc0, ...args) => {
     const pc = state.pcs.find((p) => p.key === pc0.key) || pc0;
     const { result, patch } = await tokens.callWithToken(pc, (token) => fn({ ...pc, token }, ...args));
-    if (patch) {
+    if (patch && holdsToken(pc)) {
       state = store.updatePc(state, pc.key, patch);
       persist();
     }
@@ -1061,23 +1721,38 @@ const pcApi = {
   network: authed(api.network),
 };
 
-async function fetchPc(pc) {
-  const prev = live.get(pc.key) || {};
+let askCount = 0;
+const QUICK_MS = 3000; // a call that failed this fast met no network, not a PC that is off
+const AGAIN_MS = 1500;
+
+// Asks one PC. Resolves to true when it answered, false when it didn't, and to a function when the call was lost at
+// once: a phone that wakes up or changes network loses the calls that are out. Nothing is said about that PC then,
+// until it is asked once more (askRound) or the function is called: it gave no answer.
+async function fetchPc(pc, again = false) {
+  const ask = ++askCount, askedAt = Date.now();
+  // Two calls to one PC can be out at once (refresh, `now`): only the later one counts, and none for a PC removed since.
+  const counts = () => state.pcs.some((p) => p.key === pc.key) && !((live.get(pc.key) || {}).ask > ask);
   try {
     const raw = await pcApi.status(pc);
+    if (!counts()) return true;
     const now = Date.now();
     const status = normalizeStatus(raw);
-    live.set(pc.key, { status, fetchedAt: now, okAt: now, error: "", fresh: true });
+    if ((live.get(pc.key) || {}).error === "offline") netSync(); // it was off or closed: it may know of apps this device lacks
+    const was = live.get(pc.key) || {}, q = status.quefix;
+    live.set(pc.key, { status, fetchedAt: now, okAt: now, error: "", fresh: true, ask, askedAt, off: was.off, offAt: was.offAt,
+      gaps: q ? scanGaps(was.gaps || [], was.status?.quefix?.scannedAt, q.scannedAt) : [] });
+    if (q && (!was.offAt || since(was.offAt) > CLOCK_MS)) askClock(pc, q.scannedAt);
     const patch = {};
     if (status.device.name && status.device.name !== pc.name) patch.name = status.device.name;
     if (!pc.pc && status.device.id) patch.pc = status.device.id;
+    if (pc.refused || pc.back) Object.assign(patch, { refused: false, back: false, noAt: 0 }); // it knows this device: a reset later on is asked about anew (network.mayRepair)
     // A PC that says which alert key it signs with now (1.2): kept for it, and alerts set up again after this round.
     const keyPatch = push.keyFromStatus(state.pcs, pc.key, raw);
     if (keyPatch) {
       const was = push.alertKey(state.pcs);
       Object.assign(patch, keyPatch);
       const now2 = push.alertKey(state.pcs.map((p) => (p.key === pc.key ? { ...p, ...keyPatch } : p)));
-      if (was && !push.keysEqual(was, now2)) keyChangedOn = pcName(pc);
+      if (was && state.subKey && !push.keysEqual(was, now2)) keyChangedOn = pcName(pc); // (only news to someone who had alerts on)
       keysMoved = true;
     }
     if (Object.keys(patch).length) {
@@ -1085,10 +1760,56 @@ async function fetchPc(pc) {
       persist();
     }
     const cur = state.pcs.find((p) => p.key === pc.key);
-    if (cur && tokens.shouldRotate(cur, now)) rotateToken(cur);
+    if (cur && cur.nameOwed) sendName(cur);
+    if (cur && !unsaved && tokens.shouldRotate(cur, now)) rotateToken(cur);
+    return true;
   } catch (e) {
-    live.set(pc.key, { ...prev, error: e.kind || "http" });
+    const error = e.kind || "http";
+    const say = () => {
+      if (counts()) live.set(pc.key, { ...(live.get(pc.key) || {}), error, ask, askedAt });
+      return false;
+    };
+    const quick = error === "offline" && navigator.onLine !== false && Date.now() - askedAt < QUICK_MS;
+    return quick && !again && counts() && !(live.get(pc.key) || {}).error ? say : say();
   }
+}
+
+// How far a TabGod's clock is from this device's (lib/status.mjs clockOff), so that a wrong clock on either side never
+// makes an old QueFix reading look new, or a new one old. Asked again every minute: a clock can be set meanwhile.
+const CLOCK_MS = 60_000;
+async function askClock(pc, scannedAt) {
+  const askedAt = Date.now();
+  let seen = null;
+  try {
+    seen = ((await pcApi.devices(pc)).devices || []).find((d) => d.me)?.last_seen;
+  } catch {
+    // it doesn't say: the clocks are taken as right
+  }
+  const l = live.get(pc.key), now = Date.now();
+  if (!l) return;
+  // Without its word: what was known before, else nothing better than the clocks as they are.
+  const off = seen || l.off == null ? clockOff(seen, askedAt, now, scannedAt) : l.off;
+  live.set(pc.key, { ...l, off, offAt: now });
+  drawSoon();
+}
+
+// Every PC once. A lost call is made again a moment later, on its own, so that one PC never holds up the others. Not for
+// a PC that hasn't answered since the app opened when another one just did: the network is there, that PC is off.
+async function askRound() {
+  let reached = false;
+  const lost = [];
+  await Promise.all(state.pcs.map(async (pc) => {
+    const r = await fetchPc(pc);
+    if (typeof r === "function") return void lost.push([pc, r]);
+    reached ||= r;
+    drawSoon();
+  }));
+  const again = lost.filter(([pc, say]) => !reached || live.get(pc.key)?.fresh || say()).map(([pc]) => pc);
+  if (!again.length) return;
+  setTimeout(async () => {
+    await Promise.all(again.map((pc) => fetchPc(pc, true).then(drawSoon)));
+    checkReach(); // why, for all of them at once
+  }, AGAIN_MS);
 }
 
 // Asked with the token that just worked. A lost answer leaves the old token in use; it is asked again later.
@@ -1097,25 +1818,45 @@ async function rotateToken(pc) {
   state = store.updatePc(state, pc.key, { rotateTriedAt: now });
   try {
     const r = await api.rotate(pc);
+    if (!holdsToken(pc)) return;
     state = store.updatePc(state, pc.key, tokens.afterRotate(pc, r, Date.now()));
   } catch (e) {
-    if (e.kind === "http" && e.status === 404) state = store.updatePc(state, pc.key, tokens.afterRotate(pc, null, Date.now()));
+    if (e.kind === "http" && e.status === 404 && holdsToken(pc)) state = store.updatePc(state, pc.key, tokens.afterRotate(pc, null, Date.now()));
   }
-  persist();
+  // A new token this device can't keep is never used: the PC takes the old one until it is.
+  if (!persist() && !holdsToken(pc)) state = store.updatePc(state, pc.key, { token: pc.token, oldToken: "", rotatedAt: pc.rotatedAt, rotateTriedAt: now });
 }
 
+// Each PC shows as it answers: one that is off (7 s until its call gives up) never holds up the others. Answers that
+// come close together are drawn together, so the cards settle in one move.
+const DRAW_MS = 250;
+let drawTimer = 0;
+function drawSoon() {
+  if (!drawTimer) {
+    drawTimer = setTimeout(() => {
+      drawTimer = 0;
+      render();
+    }, DRAW_MS);
+  }
+}
+
+// One round at a time. `now`: something has just changed (an answer, an alert, a new PC), so a round that is out may
+// have asked before it, or be held up by a PC that is off: every PC is asked again without waiting for it.
 let refreshing = null;
-async function refresh() {
+async function refresh(now = false) {
+  if (refreshing && now) return Promise.all([refreshing, askRound().then(drawSoon)]);
   if (!refreshing) {
-    refreshing = Promise.all(state.pcs.map(fetchPc)).then(() => {
+    refreshing = askRound().then(() => {
       refreshing = null;
-      lastRefresh = Date.now();
+      asked = true;
+      clearTimeout(drawTimer);
+      drawTimer = 0;
       persistLast();
       render();
       if (keysMoved) {
         keysMoved = false;
         syncAlerts({ again: true });
-      } else if (alertsNow === "on" && Date.now() - lastSync > RESYNC_MS && needsResync()) syncAlerts();
+      } else if (alertsNow === "on" && needsResync() && (since(lastSync) > RESYNC_MS || untoldIsBack())) syncAlerts();
       checkReach();
     });
   }
@@ -1126,8 +1867,12 @@ async function refresh() {
 // its app answering slowly. Asks each of them GET /v1/hello (no token) after the list is shown, then shows the
 // reason under each. One check at a time.
 let reaching = null;
+let reachAgain = false; // a PC may have failed since the look that is going on began
 function checkReach() {
-  if (reaching) return reaching;
+  if (reaching) {
+    reachAgain = true;
+    return reaching;
+  }
   const failed = state.pcs.filter((p) => (live.get(p.key) || {}).error === "offline");
   if (!failed.length) {
     if (reachWhy.size) {
@@ -1152,19 +1897,23 @@ function checkReach() {
     const apps = state.pcs.map((p) => {
       const l = live.get(p.key) || {};
       // Any answer counts, a refusal too: only "offline" is no answer at all.
-      return { key: p.key, pc: p.pc || pcName(p), ok: l.error !== "offline", hello: hello.has(p.key) ? hello.get(p.key) : null };
+      return { key: p.key, pc: machineOf(p) || pcName(p), ok: l.error !== "offline", hello: hello.has(p.key) ? hello.get(p.key) : null };
     });
     reachWhy = setup.reachCauses({ online, apps });
     renderList();
   })().finally(() => {
     reaching = null;
+    if (reachAgain) {
+      reachAgain = false;
+      checkReach();
+    }
   });
   return reaching;
 }
 
 function startPolling() {
   stopPolling();
-  refresh();
+  refresh(true); // (a round from before the phone slept can still be out: it says nothing about now)
   pollTimer = setInterval(refresh, POLL_MS);
 }
 
@@ -1176,9 +1925,11 @@ function stopPolling() {
 // ---------- The owner's other apps (1.3) ----------
 
 // After one pairing, every Let Me Know app on the owner's PCs adds itself (lib/network.mjs): right after a pairing,
-// on open, and every 10 minutes while open. One sync at a time; one asked for meanwhile runs once more after it.
+// on open, when the page is looked at again, when a PC comes back, and every 2 minutes while open. One sync at a time;
+// one asked for meanwhile runs once more after it.
 let netRun = null;
 let netAgain = false;
+let netSoon = 0;
 function netSync() {
   if (netRun) {
     netAgain = true;
@@ -1195,13 +1946,70 @@ function netSync() {
   return netRun;
 }
 
+// Keeps a new pairing, whatever screen is open by now. `nameSent`: this device's name as that PC was given it. Resolves to
+// whether it could be saved. A PC with the id of one at another address: that PC renamed, so its old entry goes, or
+// another PC made from the same disk image, and then both stay. The old name of a renamed PC is gone from the network, so
+// asking there fails at once, every time; a PC that is only off leaves the question unanswered.
+function keepPairing(entry, nameSent) {
+  const twin = store.sameIdElsewhere(state, entry);
+  state = store.upsertPc(state, nameSent === state.deviceName ? entry : { ...entry, nameOwed: true }, !!twin);
+  forgetRemoved();
+  const ok = persist();
+  if (twin) {
+    const gone = async () => {
+      const at = Date.now();
+      return api.hello(twin.url).then(() => false, () => Date.now() - at < QUICK_MS);
+    };
+    gone().then((yes) => yes && sleep(AGAIN_MS).then(gone)).then((yes) => {
+      if (!yes || !state.pcs.some((p) => p.key === twin.key && p.token === twin.token)) return;
+      state = store.removePc(state, twin.key);
+      forgetRemoved();
+      persist();
+      render();
+    });
+  }
+  return ok;
+}
+
+let netMissed = []; // the owner's apps the last sync couldn't add (lib/network.mjs)
+function drawMissed(lines) {
+  const box = $("net-missed");
+  patchChildren(box, lines.map((t) => el("p", "foot", t)));
+  box.hidden = !lines.length;
+}
+
+// One hidden app's place in state.hiddenTold (network.tellHidden): null takes it out.
+function keepTold(k, v) {
+  const told = { ...state.hiddenTold, [k]: v };
+  if (!v) delete told[k];
+  state = { ...state, hiddenTold: told };
+  persist();
+}
+
+async function tellHidden(items, skip) {
+  if (!state.hidden.length && !Object.keys(state.hiddenTold).length) return;
+  const kept = await alerts.listAlerts();
+  await network.tellHidden({
+    items, hidden: () => state.hidden, told: state.hiddenTold, skip, keep: keepTold,
+    hello: api.hello, pairOwn: (url) => api.pairOwn(url, state.deviceName, state.phoneId),
+    remove: (url, token) => api.removeDevice({ url, token }, "me"),
+    newest: async (app, pc) => (pc && kept.find((a) => a.app === app && a.pc === pc)?.id) || "",
+  });
+  for (const k of Object.keys(state.hiddenTold)) if (!state.hidden.includes(k)) keepTold(k, null);
+}
+
 async function netRound() {
-  if (!state.pcs.length) return;
+  if (!state.pcs.length) {
+    drawMissed([]);
+    return tellHidden([], {}); // the last app was removed while its PC was off
+  }
+  let nameSent = "";
+  const held = new Map(state.pcs.map((p) => [p.key, p]));
   const r = await network.syncNetwork({
-    pcs: state.pcs, hidden: state.hidden, skip: state.ownSkip, now: Date.now(),
+    pcs: state.pcs, hidden: state.hidden, skip: state.ownSkip, refused: netMissed, now: Date.now(),
     network: pcApi.network,
     // A PC that had this device's id on its forgotten list (a lost phone paired before 1.3) removes it and answers
-    // 401: shown at once as any refused token is (Pair again), and never paired again by itself.
+    // 401: shown at once as any refused token is (Pair again).
     setPhone: (pc) => pcApi.setMe(pc, { phone: state.phoneId }).catch((e) => {
       if (e && e.kind === "token") {
         live.set(pc.key, { ...(live.get(pc.key) || {}), error: "token" });
@@ -1209,25 +2017,70 @@ async function netRound() {
       }
       throw e;
     }),
-    pairOwn: (url) => api.pairOwn(url, state.deviceName, state.phoneId),
+    pairOwn: (url) => api.pairOwn(url, (nameSent = state.deviceName), state.phoneId),
     // Kept exactly as a code pairing is, one by one, so the list fills in as they come.
     stored: async (it, reply) => {
+      const k = network.appKey(it.app, it.url);
+      if (state.hidden.includes(k)) {
+        keepTold(k, { token: reply.token, pc: (reply.pc && reply.pc.id) || "" }); // removed here while it was paired: told so below
+        return false;
+      }
       const pc = { ...network.pairedEntry({ app: it.app, url: it.url, pc: "", name: "" }, reply), via: "own", phoneSent: true };
-      state = store.upsertPc(state, pc);
-      persist();
+      keepPairing(pc, nameSent);
       render();
     },
     current: () => ({ pcs: state.pcs, hidden: state.hidden }),
   });
-  for (const [key, patch] of r.patches) state = store.updatePc(state, key, patch);
+  // (a refusal is about the entry as it was asked: not about one that a pairing by code changed meanwhile)
+  const asAsked = (p) => p.token === held.get(p.key)?.token && !p.back === !held.get(p.key).back;
+  for (const [key, patch] of r.patches) if (patch.phoneSent || state.pcs.some((p) => p.key === key && asAsked(p))) state = store.updatePc(state, key, patch);
+  if (r.patches.length) persist();
+  clearTimeout(netSoon);
+  if (r.soon) netSoon = setTimeout(() => document.hidden || netSync(), network.BACK_SKIP_MS + 1000);
+  netMissed = r.missed;
+  drawMissed(network.missedLines(r.missed));
+  const why = network.listsNote(r.lists);
+  setText($("net-why"), why);
+  $("net-why").hidden = !why;
+  if (r.added.length || r.repaired.length) {
+    if (r.added.length) netNote(network.addedText(r.added));
+    if (!$("settings").hidden) renderPcList();
+    if (!pollTimer && !document.hidden) startPolling();
+    else refresh(true);
+    syncAlerts({ again: true });
+  }
+  await tellHidden(r.items, r.skip); // last: a removal owed to a PC that is off takes a while
+  if (JSON.stringify(state.ownSkip) === JSON.stringify(r.skip)) return;
   state = { ...state, ownSkip: r.skip };
   persist();
-  if (!r.added.length) return;
-  netNote(network.addedText(r.added));
-  if (!$("settings").hidden) renderPcList();
-  if (!pollTimer && !document.hidden) startPolling();
-  else refresh();
+}
+
+// Show again: each hidden app is asked to pair, and stays under Hidden apps until it did. It may be on no other app's list
+// any more, so nothing else would bring it back. Resolves to what to say about those that didn't: "" when all came back.
+async function showAgain() {
+  while (netRun) await netRun.catch(() => {}); // (a sync may be telling one of them that it is hidden)
+  const no = { offline: [], code: [] };
+  netRun = Promise.all(state.hidden.map(async (k) => {
+    const app = k.split("|")[0], url = k.slice(app.length + 1), nameSent = state.deviceName;
+    try {
+      const r = await api.pairOwn(url, nameSent, state.phoneId);
+      if (!r || typeof r.token !== "string" || !r.token) throw new api.ApiError("http", 200);
+      state = { ...state, hidden: network.unhide(state.hidden, app, url) };
+      keepTold(k, null);
+      keepPairing({ ...network.pairedEntry({ app, url, pc: "", name: "" }, r), via: "own", phoneSent: true }, nameSent);
+    } catch (e) {
+      no[e.kind === "offline" ? "offline" : "code"].push(network.hiddenNames([k])[0]);
+    }
+  })).finally(() => (netRun = null));
+  await netRun;
+  netSync();
+  render();
+  renderPcList();
+  refresh(true);
+  if (!pollTimer && !document.hidden && state.pcs.length) startPolling();
   syncAlerts({ again: true });
+  return [no.offline.length ? `No answer: ${setup.nameList(no.offline)}. Tap Show again when it is on.` : "",
+    no.code.length ? `Pair ${setup.nameList(no.code)} again with Add a PC.` : ""].filter(Boolean).join(" ");
 }
 
 // The one short notice after apps were added: on the list for a while, then gone by itself.
@@ -1248,51 +2101,73 @@ function setupPull() {
   const pull = $("pull");
   const ARM = 90;
   let y0 = null, dy = 0;
+  const settle = () => {
+    y0 = null;
+    pull.classList.remove("drag", "armed");
+    pull.style.removeProperty("--pull");
+  };
   addEventListener("touchstart", (e) => {
-    y0 = scrollY <= 0 && !$("home").hidden && e.touches.length === 1 && state.pcs.length ? e.touches[0].clientY : null;
+    settle();
+    // (not a finger that scrolls a card on top of the list)
+    y0 = scrollY <= 0 && !$("home").hidden && e.touches.length === 1 && state.pcs.length && !e.target.closest("dialog") ? e.touches[0].clientY : null;
     dy = 0;
   }, { passive: true });
   addEventListener("touchmove", (e) => {
     if (y0 == null) return;
     dy = Math.max(0, e.touches[0].clientY - y0);
     pull.classList.add("drag");
-    pull.style.height = `${Math.min(56, dy * 0.5)}px`;
+    pull.style.setProperty("--pull", `${Math.min(64, dy * 0.5)}px`);
     pull.style.setProperty("--turn", `${Math.min(dy, ARM) * 3}deg`);
     pull.classList.toggle("armed", dy > ARM);
   }, { passive: true });
   addEventListener("touchend", async () => {
     if (y0 == null) return;
-    y0 = null;
-    pull.classList.remove("drag");
-    if (dy <= ARM) {
-      pull.style.height = "";
-      pull.classList.remove("armed");
-      return;
-    }
+    const armed = dy > ARM;
+    settle();
+    if (!armed) return;
     pull.classList.add("busy");
-    pull.style.height = "48px";
-    await refresh();
-    pull.classList.remove("busy", "armed");
-    pull.style.height = "";
+    await refresh(true); // the person asks now: not only the round that may be out already
+    pull.classList.remove("busy");
   });
+  // A call or the phone's own swipe takes the finger away: the pull is over, nothing is asked.
+  addEventListener("touchcancel", settle);
 }
 
 // ---------- Views ----------
 
-// Shows one screen with a short slide (from the right going in, from the left coming back). The list's scroll
-// position is kept while away and put back on return.
+// Shows one screen with a short slide (from the right going in, from the left coming back). Each screen's scroll
+// position and the control that led away from it are kept, and put back on return.
+const scrolls = new Map();
+const openers = new Map();
 function show(id, back = false) {
   const cur = [...document.querySelectorAll(".view")].find((v) => !v.hidden);
-  if (cur && cur.id === "home" && id !== "home") homeScroll = scrollY;
+  if (!back) cameBack = 0; // the person went on since: Back counts at once
+  if (cur && cur.id !== id) {
+    scrolls.set(cur.id, scrollY);
+    if (!back) openers.set(cur.id, { node: document.activeElement, inList: listFocus() });
+  }
+  // What is still being typed (this device's name) counts: not every browser says so once the box is out of sight.
+  if (cur && cur.id !== id && document.activeElement?.tagName === "INPUT") document.activeElement.blur();
   for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== id;
+  if (id !== "detail") detailOf = null;
+  if (id !== "alert" && id !== "alerts") alertOf = null;
+  if (id !== "home") pendingOpen = null; // the person went on: a task still being looked for doesn't pull them back
+  else if (listDue) renderList();
   const v = $(id);
   if (cur && cur !== v) {
     v.classList.remove("enter", "enter-back");
     void v.offsetWidth; // restart the animation
     v.classList.add(back ? "enter-back" : "enter");
   }
-  scrollTo(0, id === "home" ? homeScroll : 0);
+  scrollTo(0, back || id === "home" ? scrolls.get(id) || 0 : 0);
+  if (cur && cur !== v) {
+    const from = back ? openers.get(id) : null;
+    if (from && from.node.isConnected && v.contains(from.node)) from.node.focus({ preventScroll: true });
+    else if (from && from.inList) focusInList(from.inList); // the list was drawn anew meanwhile
+    else v.querySelector(".bar button")?.focus({ preventScroll: true });
+  }
   if (id !== "add") stopScan();
+  if (id === "home" && newsDue && !pendingOpen) showNews();
 }
 
 function closeSheet() {
@@ -1305,6 +2180,69 @@ function message(text, ok = false) {
   m.textContent = text;
   m.classList.toggle("ok", ok);
   m.hidden = !text;
+  $("type-note").hidden = !!text && !ok; // (the error says what to type)
+  if (!text) for (const id of ["f-address", "f-code"]) $(id).removeAttribute("aria-invalid");
+  if (text) m.scrollIntoView({ block: "nearest" });
+}
+
+// ---------- Dialogs ----------
+
+function openDialog(d, modal = true) {
+  if (d.open) return;
+  if (modal && d.showModal) d.showModal();
+  else if (d.show) d.show();
+  else d.setAttribute("open", "");
+}
+
+function closeDialog(d) {
+  if (!d.open && !d.hasAttribute("open")) return;
+  if (d.close) d.close();
+  else d.removeAttribute("open");
+}
+
+// A question or a notice in the app's own card: resolves true for yes, false for Cancel, Esc or back. `no: ""` leaves
+// one button (a notice).
+let asking = null;
+let askShownAt = 0; // since when the question is there: the second tap of a double tap on Remove is not a yes
+function ask({ title, text, yes = "OK", no = "Cancel", danger = false }) {
+  endAsk(false);
+  $("ask-title").textContent = title;
+  $("ask-text").textContent = text;
+  $("ask-yes").textContent = yes;
+  $("ask-yes").classList.toggle("danger", danger);
+  $("ask-no").textContent = no;
+  $("ask-no").hidden = !no;
+  askShownAt = no ? Date.now() : 0;
+  return new Promise((resolve) => {
+    asking = resolve;
+    openDialog($("ask"));
+  });
+}
+function endAsk(answer) {
+  const done = asking;
+  asking = null;
+  closeDialog($("ask"));
+  done?.(answer);
+  if (notices.length) setTimeout(nextNotice, 0);
+}
+// A notice waits for a question that is open: it never takes the place of the button a finger is on its way to.
+const notices = [];
+function tell(title, text) {
+  notices.push({ title, text, no: "" });
+  nextNotice();
+}
+function nextNotice() {
+  if (!asking && notices.length) ask(notices.shift());
+}
+
+function setupDialogs() {
+  $("ask-yes").addEventListener("click", () => settled(askShownAt) && endAsk(true));
+  $("ask-no").addEventListener("click", () => endAsk(false));
+  // Esc, or the phone's back. (The event comes a moment late: another question may be open by then.)
+  $("ask").addEventListener("close", () => {
+    if (!$("ask").open) endAsk(false);
+  });
+  $("whatsnew-ok").addEventListener("click", () => closeDialog($("whatsnew")));
 }
 
 // ---------- Alerts ----------
@@ -1331,32 +2269,92 @@ function turnOnAgain() {
   return alertsNow === "off" && (!!keyChangedOn || push.needsTurningOnAgain({ st: alertsNow, subKey: state.subKey, pcs: state.pcs }));
 }
 
-function needsResync() {
-  if (!knownEndpoint) return false;
+// The PCs that send with this device's key, but not to the push address it has now.
+function oldAddressPcs() {
+  if (!knownEndpoint) return [];
   const key = push.alertKey(state.pcs);
-  return state.pcs.some((p) => p.vapid && push.keysEqual(p.vapid, key) && p.pushEndpoint !== knownEndpoint);
+  return state.pcs.filter((p) => p.vapid && push.keysEqual(p.vapid, key) && p.pushEndpoint !== knownEndpoint);
 }
+// A test alert was taken by the alert service and never came: { endpoint, at }. It is about that address, until an alert
+// does come (arrivedAt) or the address is another one.
+let arrivedAt = 0;
+const alertsLost = () => !!state.lost && state.lost.endpoint === knownEndpoint && !(past(arrivedAt) >= state.lost.at);
+// An alert came at `at`: whatever was wrong isn't any more.
+function noteArrival(at) {
+  if (!(past(at) > past(arrivedAt)) && !state.lost) return;
+  arrivedAt = Math.max(past(at), past(arrivedAt));
+  if (state.lost && arrivedAt >= state.lost.at) {
+    state = { ...state, lost: null, repaired: "" };
+    persist();
+  }
+  renderAlertSettings();
+}
+const needsResync = () => oldAddressPcs().length > 0;
+// PCs that couldn't be told this device's push address: { since: the first try that failed, kind, sure }. One lost call
+// is no news: it is tried again after UNTOLD_MS, and only a PC that couldn't be told then either (sure) says so on its card.
+let untold = new Map();
+const UNTOLD_MS = 3000;
+function noteUntold(failed) {
+  const now = Date.now(), before = untold;
+  untold = new Map(failed.map(([key, kind]) => {
+    const since = before.get(key)?.since ?? now;
+    return [key, { since, kind, sure: now - since >= UNTOLD_MS }];
+  }));
+  if ([...untold.values()].some((u) => !u.sure)) setTimeout(() => document.hidden || syncAlerts({ again: true }), UNTOLD_MS);
+  if (before.size || untold.size) render();
+}
+// One that gave no answer then, and has answered since: it is told now.
+const untoldIsBack = () => [...untold].some(([key, u]) => u.kind === "offline" && (live.get(key)?.okAt || 0) > lastSync);
 
 // Keeps alerts on (see push.keepAlertsOn) and shows the result. One at a time. Options: `again` waits for one
 // already going and then runs once more (a new pairing or a tap must not be answered by a run that started before
 // it); `check` also asks each PC whether it still has the subscription (on open); `fromTap` shows a failure (a quiet
 // run that couldn't subscribe just leaves the Turn on alerts button).
-function syncAlerts({ again = false, check = false, fromTap = false } = {}) {
-  if (syncing && again) return syncing.then(() => syncAlerts({ again: true, check, fromTap }));
+// `renew`: the push service said this device's address is dead, so a new one is made.
+function syncAlerts({ again = false, check = false, fromTap = false, renew = false } = {}) {
+  if (syncing && again) return syncing.then(() => syncAlerts({ again: true, check, fromTap, renew }));
   if (!syncing) {
     syncing = (async () => {
+      const away = hides;
       const reg = supported === "ok" ? await registration() : null;
+      // Alerts blocked and allowed again (in the phone's Settings): the address from before is dead, whatever is said of it.
+      const blocked = supported === "ok" && permission() === "denied";
+      if (blocked && !state.wasBlocked && state.pcs.length) {
+        state = { ...state, wasBlocked: true };
+        persist();
+      }
+      const anew = renew || (!!state.wasBlocked && permission() === "granted");
+      const was = new Map(state.pcs.map((p) => [p.key, p.pairedAt]));
       const r = await push.keepAlertsOn({ permission: permission(), reg, pcs: state.pcs, setMe: pcApi.setMe,
-        devices: check ? pcApi.devices : null, subKey: state.subKey });
-      for (const [key, patch] of r.patches) state = store.updatePc(state, key, patch);
+        devices: check ? pcApi.devices : null, subKey: state.subKey, resent: state.resent, renew: anew, now: Date.now() });
+      // (a PC paired again meanwhile has a new device entry, without the address: it is told at the next sync)
+      for (const [key, patch] of r.patches) {
+        if (state.pcs.some((p) => p.key === key && p.pairedAt === was.get(key))) state = store.updatePc(state, key, patch);
+      }
+      // A PC that dropped this device's address and couldn't be given it again: still to be told (oldAddressPcs).
+      const dropped = r.sub ? state.pcs.filter((p) => p.pushEndpoint === r.sub.endpoint && r.failed.some(([key]) => key === p.key)) : [];
+      for (const p of dropped) state = store.updatePc(state, p.key, { pushEndpoint: "" });
       // The key the subscription is made with now (1.3): when the PCs' key moves, the subscription follows it.
       const keyMoved = !!r.sub && !r.error && !!r.key && !push.keysEqual(state.subKey, r.key);
       if (keyMoved) state = { ...state, subKey: r.key };
-      if (r.patches.length || keyMoved) persist();
-      alertError = fromTap || !r.error ? r.error : alertError;
+      const again = r.resent && JSON.stringify(r.resent) !== JSON.stringify(state.resent);
+      if (again) state = { ...state, resent: r.resent };
+      const settled = anew && !!r.sub && !r.error;
+      if (settled) state = { ...state, wasBlocked: false, lost: null };
+      if (r.patches.length || dropped.length || keyMoved || again || settled) persist();
+      else keepBook();
+      // The phone was locked meanwhile, and the browser with it: that is no answer about alerts. Asked again.
+      if (r.error === "stuck" && (document.hidden || hides !== away)) {
+        setTimeout(() => document.hidden || syncAlerts(), 0);
+        return r;
+      }
+      alertError = fromTap || !r.error || r.error === "stuck" ? r.error : alertError === "stuck" ? "" : alertError;
+      if (r.error === "stuck") setTimeout(() => document.hidden || syncAlerts(), STUCK_MS);
       if (r.sub && !r.error) keyChangedOn = "";
       lastSync = Date.now();
+      alertsKnown = true;
       await refreshAlerts(reg, r.sub);
+      noteUntold(r.sub ? r.failed.filter(([, kind]) => kind !== "token") : []); // (a refused token has its own words)
       return r;
     })().finally(() => {
       syncing = null;
@@ -1377,24 +2375,39 @@ function syncAlerts({ again = false, check = false, fromTap = false } = {}) {
   return syncing;
 }
 let rekeying = false;
+let hides = 0; // how often the page went out of sight
+const STUCK_MS = 15_000; // the browser gave no answer about alerts: asked again after this
 
 async function refreshAlerts(reg = swReg, sub) {
   if (sub === undefined || (sub === null && !alertError)) {
     sub = null;
+    if (!alertsKnown) drawAlerts(null); // until it has said so
     try {
-      if (reg && supported === "ok") sub = await reg.pushManager.getSubscription();
-    } catch {
+      if (reg && supported === "ok") {
+        sub = await push.within(reg.pushManager.getSubscription());
+        alertsKnown = true;
+      }
+      if (alertError === "stuck") alertError = "";
+    } catch (e) {
       sub = null;
+      alertsKnown = true;
+      if (e && e.stuck) alertError = "stuck";
     }
   }
+  drawAlerts(sub);
+}
+
+function drawAlerts(sub) {
   knownEndpoint = sub ? sub.endpoint : "";
-  alertsNow = push.alertsState({ supported, permission: permission(), sub, pcs: state.pcs });
+  alertsNow = push.alertsState({ supported, permission: permission(), sub, pcs: state.pcs, stuck: alertError === "stuck", known: alertsKnown });
   renderAlertStep();
   renderAlertSettings();
+  if (doneOf && doneOf.drawn !== alertsNow && !$("add").hidden && !$("done-step").hidden) drawDoneAlerts();
 }
 
 // The tap on any "Turn on alerts" button: asks and subscribes straight away (inside the tap), then tells every PC.
 function turnOnAlerts(btn) {
+  checkWorker();
   const { asked, subscribed } = push.startInTap({ N: window.Notification, reg: swReg, key: push.alertKey(state.pcs) });
   if (btn) {
     btn.disabled = true;
@@ -1402,11 +2415,123 @@ function turnOnAlerts(btn) {
     btn.textContent = "Turning on…";
   }
   return Promise.all([asked, subscribed]).then(() => syncAlerts({ again: true, fromTap: true })).finally(() => {
+    drawDoneAlerts();
     if (btn && btn.isConnected) {
       btn.disabled = false;
       btn.textContent = btn.dataset.text;
+      if (btn.id === "push-btn") renderAlertSettings();
     }
   });
+}
+
+// ---------- The test alert, and a new address ----------
+// The alert service takes an alert for an address that is dead, and nothing comes. So the test is over only when the
+// worker says that it came (setupWorker), and Repair makes a new address and gives it to every PC.
+const ARRIVE_MS = 20_000; // from the PC's answer on
+const QUIET_MS = 7000;
+let testRun = 0; // the test that is waited for: a later one, or Repair, takes its place
+let repairOwed = null; // what Repair said while PCs still lack the new address: { endpoint, button, untold, refused }, their keys
+let testCame = null; // called with each test alert that comes
+
+function testSays(text, ok = false) {
+  repairOwed = null;
+  const m = $("test-msg");
+  m.textContent = text;
+  m.classList.toggle("warn", !ok);
+  m.hidden = !text;
+  drawFoot();
+}
+
+// What alerts are for, or how to get them. It makes room for a test that went wrong.
+function drawFoot() {
+  const m = $("test-msg");
+  $("push-foot").hidden = alertsNow === "on" && (alertsLost() || (!m.hidden && m.classList.contains("warn")));
+}
+
+// Which PC sends the test: one whose alerts can reach this device, best one that answers and has its address.
+function testPc() {
+  const key = push.alertKey(state.pcs);
+  const ours = state.pcs.filter((p) => p.vapid && push.keysEqual(p.vapid, key));
+  const ready = (p) => !!p.pushEndpoint && p.pushEndpoint === knownEndpoint, works = (p) => !live.get(p.key)?.error;
+  return ours.find((p) => ready(p) && works(p)) || ours.find(works) || ours.find(ready) || ours[0] || null;
+}
+
+async function sendTest() {
+  const pc = testPc();
+  if (!pc) return;
+  const b = $("test-btn"), run = ++testRun, since = Date.now(), at = knownEndpoint;
+  const here = () => run === testRun;
+  const came = new Promise((resolve) => {
+    testCame = (d) => d.app === pc.app && (!d.pc || !pc.pc || d.pc === pc.pc) && resolve(true);
+  });
+  // (the worker's word can get lost; what it kept can't)
+  const comes = async () => (await Promise.race([came, sleep(ARRIVE_MS).then(() => false)]))
+    || (await alerts.listAlerts()).some((a) => a.kind === "test" && a.app === pc.app && a.got >= since);
+  const arrived = () => {
+    testSays(`Test alert arrived from ${pcName(pc)}.`, true);
+    noteArrival(Date.now());
+  };
+  b.disabled = true;
+  b.textContent = "Sending…";
+  testSays("");
+  try {
+    // It can come before the PC says how it went. A PC that says nothing for a while is asked whether it is there at all.
+    const sentIt = pcApi.testPush(pc);
+    const off = sleep(QUIET_MS).then(() => api.hello(pc.url)).then(() => new Promise(() => {}));
+    off.catch(() => {});
+    if ((await Promise.race([came, sentIt, off])) === true) return void (here() && arrived());
+    b.textContent = "Sent";
+    if (here()) testSays("Waiting for it to arrive…", true);
+    const ok = await comes();
+    if (!here()) return;
+    if (ok) return void arrived();
+    if (at !== knownEndpoint) return void testSays("This device has a new alert address. Send another test alert.");
+    testSays("");
+    state = { ...state, lost: { endpoint: at, at: since, again: state.repaired === at } };
+    persist();
+    renderAlertSettings();
+  } catch (e) {
+    b.textContent = "Failed";
+    const why = setup.testFailed(e, { device: pcName(pc), app: pc.app });
+    if (here()) testSays(why.text);
+    if (e.kind === "offline") comes().then((ok) => ok && here() && arrived()); // (only its answer was lost)
+    if (why.resend) {
+      state = store.updatePc(state, pc.key, { pushEndpoint: "" });
+      persist();
+    }
+    if (why.resend || why.renew) syncAlerts({ again: true, renew: !!why.renew });
+    await sleep(2500);
+  } finally {
+    b.textContent = "Send";
+    b.disabled = false;
+  }
+}
+
+async function repairAlerts() {
+  const b = $("repair-btn");
+  testRun++;
+  testSays("");
+  await busy(b, "Repairing…", async () => {
+    const r = await syncAlerts({ again: true, fromTap: true, renew: true });
+    const error = r && r.sub ? r.error : (r && r.error) || "subscribe";
+    if (!error) {
+      state = { ...state, repaired: r.sub.endpoint }; // a test that is lost at this one too: Repair is no help
+      persist();
+    }
+    const pcs = (test) => ((r && r.failed) || []).filter(([, kind]) => test(kind)).map(([key]) => state.pcs.find((p) => p.key === key)).filter(Boolean);
+    const untold = pcs((kind) => kind !== "token"), refused = pcs((kind) => kind === "token");
+    if (error) return testSays(...setup.repaired({ error, button: $("repair-row").hidden ? $("push-btn").textContent : "Repair" }));
+    repairSays({ endpoint: r.sub.endpoint, untold: untold.map((p) => p.key), refused: refused.map((p) => p.key) });
+  });
+  renderAlertSettings();
+}
+
+// What Repair did, said again as the PCs it couldn't tell get the new address (or are removed).
+function repairSays(owed) {
+  const still = (keys) => state.pcs.filter((p) => keys.includes(p.key) && p.pushEndpoint !== owed.endpoint);
+  const untold = still(owed.untold), refused = still(owed.refused);
+  testSays(...setup.repaired({ untold: untold.map(pcName), refused: refused.map(pcName), told: state.pcs.filter((p) => p.pushEndpoint === owed.endpoint).length }));
+  if (untold.length || refused.length) repairOwed = { endpoint: owed.endpoint, untold: untold.map((p) => p.key), refused: refused.map((p) => p.key) };
 }
 
 function steps(items) {
@@ -1438,7 +2563,7 @@ function alertStep(st) {
     share.setAttribute("aria-label", "the Share button");
     share.setAttribute("role", "img");
     box.append(steps([
-      ["Tap Share ", share, device === "iPad" ? " at the top of Safari." : " at the bottom of Safari."],
+      ["Tap Share ", share, device === "iPad" ? " at the top of Safari." : " at the bottom of Safari. If it isn't there, tap ••• first."],
       ["Choose ", el("b", null, "Add to Home Screen"), ", then ", el("b", null, "Add"), "."],
       ["Open Let Me Know from your Home Screen, pair your PCs there and tap ", el("b", null, "Allow"),
         " when it asks about alerts."],
@@ -1454,6 +2579,13 @@ function alertStep(st) {
     const b = button("Turn on", "btn small", () => turnOnAlerts(b));
     head.append(b);
     if (alertError) box.append(el("p", "alert-error", failed));
+    return box;
+  }
+  if (st === "stuck") {
+    title.textContent = "Alerts can't be checked";
+    box.append(el("p", "alert-text", setup.STUCK));
+    const b = button("Try again", "btn wide big", () => turnOnAlerts(b));
+    box.append(b);
     return box;
   }
   if (st === "off") {
@@ -1473,7 +2605,7 @@ function alertStep(st) {
   }
   if (st === "old") {
     title.textContent = "Alerts need a newer iOS";
-    box.append(el("p", "alert-text", `Alerts need iOS 16.4 or later. Update ${here} in Settings, General, Software Update.`));
+    box.append(el("p", "alert-text", `Update ${here} to iOS 16.4 or later in Settings, General, Software Update.`));
     return box;
   }
   if (st === "none") {
@@ -1487,6 +2619,7 @@ function alertStep(st) {
 function renderAlertStep() {
   const slot = $("alert-step");
   const box = state.pcs.length || alertsNow === "install" ? alertStep(alertsNow) : null;
+  if (box && slot.firstElementChild && slot.firstElementChild.isEqualNode(box)) return; // the same: its button stays
   slot.replaceChildren(...(box ? [box] : []));
   slot.hidden = !box;
 }
@@ -1519,6 +2652,7 @@ function keepDone() {
 
 function addStep(name) {
   if (name !== "done-step") keepDone();
+  if (name !== "scan-step") stopScan(); // the camera is on only while its picture shows
   for (const id of ["scan-step", "type-form", "confirm-step", "done-step"]) $(id).hidden = id !== name;
   document.querySelector("#add [data-close]").textContent = name === "done-step" ? "Close" : "Cancel";
 }
@@ -1529,9 +2663,14 @@ async function openAdd(push = true, back = false) {
   show("add", back === true);
   if (push !== false) remember("add");
   message("");
+  leavePairing();
   $("add-tip").hidden = supported !== "install";
   addStep("scan-step");
-  $("scan-note").textContent = "Point the camera at the QR code in SMU, TabGod or AnyPhone: Settings, Pair a phone.";
+  $("scan-note").textContent = "Point the camera at the QR code in Sign Me Up, TabGod or AnyPhone: Settings, Pair a phone.";
+  await startCamera();
+}
+
+async function startCamera() {
   const run = ++scanRun;
   // The camera can take a moment to start (or fail): by then the sheet may be closed or on another step.
   const current = () => run === scanRun && !$("add").hidden && !$("scan-step").hidden;
@@ -1539,12 +2678,12 @@ async function openAdd(push = true, back = false) {
     const s = await startScan($("scan-video"), (text) => {
       const p = parsePairing(text);
       if (!p) {
-        $("scan-note").textContent = "That isn't a Let Me Know code. Use the QR code in the Settings of SMU, TabGod or AnyPhone.";
+        $("scan-note").textContent = "That isn't a Let Me Know code. Use the QR code in the Settings of Sign Me Up, TabGod or AnyPhone.";
         return false;
       }
       confirmPair(p);
       return true;
-    });
+    }, current);
     if (current()) scanner = s;
     else s.stop();
   } catch (e) {
@@ -1573,16 +2712,24 @@ function showTyped(note) {
 let scanned = null;
 function confirmPair(p) {
   stopScan();
+  leavePairing();
   scanned = p;
   const who = $("confirm-who");
   const line = el("div", "detail-line");
   line.append(appBadge(p.app || appFromUrl(p.url)), el("span", "detail-device", p.name || "This PC"));
-  who.replaceChildren(line, el("span", "sub", p.url.replace(/^https?:\/\//, "")));
+  who.replaceChildren(line, addressText(p.url));
   message("");
   $("confirm-btn").dataset.label = p.name ? `Pair with ${p.name}` : "Pair";
   $("confirm-btn").textContent = $("confirm-btn").dataset.label;
+  codeUsed(false);
   addStep("confirm-step");
   $("confirm-btn").focus();
+}
+
+// A scanned code that didn't work never will: another one is the way on, not the same button again.
+function codeUsed(yes) {
+  $("confirm-btn").hidden = $("confirm-foot").hidden = yes;
+  $("rescan-btn").className = yes ? "btn wide big" : "link";
 }
 
 function pairTap(p, fromTyped) {
@@ -1604,48 +2751,89 @@ function pairBusy(on) {
   }
 }
 
+// Each pairing is one run. One that is left (another code, another screen) still keeps its PC when it goes through, and
+// says so on the list, but the steps on the screen belong to the next one by then.
+let pairRun = 0;
+function leavePairing() {
+  pairRun++;
+  pairBusy(false);
+}
+
+let doneOf = null; // the PC on the Done step: { name, otherKey, kept }
+function drawDoneAlerts() {
+  if (!doneOf) return;
+  const { name, otherKey, kept: saved } = doneOf, out = [];
+  if (alertsNow === "on" && otherKey) out.push(el("p", "msg warn", setup.keyWarning(name)));
+  else if (alertsNow === "on") out.push(el("p", "msg ok", `Alerts are on. ${name} will let you know when it needs you.`));
+  else {
+    const step = alertStep(alertsNow);
+    if (step) out.push(step);
+  }
+  if (!saved) out.unshift(el("p", "msg warn", "This device couldn't save the pairing (its storage is full or blocked), so it is gone when the app closes. Free some space, then pair again."));
+  doneOf.drawn = alertsNow;
+  holdFocus($("done-alerts"), () => $("done-alerts").replaceChildren(...out), () => $("done-btn"));
+  $("done-btn").classList.toggle("ghost", !!$("done-alerts").querySelector(".btn")); // one main button
+  // Nothing more to read or do here: back to the list by itself, where the new PC now shows.
+  if (saved && alertsNow !== "checking" && (!out.length || (alertsNow === "on" && !otherKey))) closeDoneSoon();
+}
+
 async function doPair(p, start) {
+  const run = ++pairRun;
+  const here = () => run === pairRun && !$("add").hidden;
   message("");
   pairBusy(true);
+  doneOf = null;
   try {
-    const r = await api.pair(p.url, p.code, state.deviceName, state.phoneId);
+    const nameSent = state.deviceName;
+    const r = await api.pair(p.url, p.code, nameSent, state.phoneId);
     if (!r || typeof r.token !== "string" || !r.token) throw new api.ApiError("http", 200);
     // phoneSent: an app before 1.3 drops the id, so it is sent once more when the app shows it speaks 1.3 (netRound).
     const pc = { ...network.pairedEntry(p, r), via: "code", phoneSent: false };
     const app = pc.app;
     // A pairing by code brings back an app hidden on this device.
-    state = { ...store.upsertPc(state, pc), hidden: network.unhide(state.hidden, pc.app, pc.url) };
-    persist();
+    state = { ...state, hidden: network.unhide(state.hidden, pc.app, pc.url) };
+    const back = network.comeBack(state.pcs, pc);
+    for (const key of back) state = store.updatePc(state, key, { refused: false, back: true, noAt: 0 });
+    state = { ...state, ownSkip: {} };
+    const saved = keepPairing(pc, nameSent);
     netSync();
-    pairBusy(false);
+    if (run === pairRun) {
+      pairBusy(false);
+      $("f-address").value = $("f-code").value = ""; // the code is used up: the next PC starts with empty boxes
+    }
+    if (!$("settings").hidden) renderPcList();
     const name = pc.name || "the PC";
-    const otherKey = push.otherKeyPcs(state.pcs).some((x) => x.key === pcKeyOf(pc));
+    const otherKey = push.otherKeyPcs(state.pcs).some((x) => network.appKey(x.app, x.url) === network.appKey(pc.app, pc.url));
+    if (!here()) {
+      netNote(`Paired with ${name}.`);
+      if (!pollTimer && !document.hidden) startPolling();
+      else refresh(true);
+      await Promise.all([start.asked, start.subscribed]);
+      if (supported === "ok") syncAlerts({ again: true, fromTap: start.inTap });
+      return;
+    }
     $("done-title").textContent = `Paired with ${name}`;
     $("done-text").textContent = `${APP_NAMES[app]} on ${name} now shows here.`;
     $("done-alerts").replaceChildren(el("p", "muted", supported === "ok" ? "Turning on alerts…" : ""));
+    $("done-btn").classList.remove("ghost");
     addStep("done-step");
     $("done-btn").focus();
     if (!pollTimer) startPolling();
-    else refresh();
+    else refresh(true);
     await Promise.all([start.asked, start.subscribed]);
     if (supported === "ok") await syncAlerts({ again: true, fromTap: start.inTap });
     else await refreshAlerts();
-    const out = [];
-    if (alertsNow === "on" && otherKey) out.push(el("p", "msg warn", setup.keyWarning(name, keyPcNames())));
-    else if (alertsNow === "on") out.push(el("p", "msg ok", `Alerts are on. ${name} will let you know when it needs you.`));
-    else {
-      const step = alertStep(alertsNow);
-      if (step) out.push(step);
-    }
-    $("done-alerts").replaceChildren(...out);
-    // Nothing more to read or do here: back to the list by itself, where the new PC now shows.
-    if (!out.length || (alertsNow === "on" && !otherKey)) closeDoneSoon();
+    if (run !== pairRun) return;
+    doneOf = { name, otherKey, kept: saved };
+    drawDoneAlerts();
   } catch (e) {
+    if (!here()) return void (run === pairRun && pairBusy(false)); // that PC wasn't paired, and nobody waits for it
     const text = e.kind === "offline" ? await pairReach(p.url) : {
       code: "That PC answers, but the code didn't work: it was used already, or it's over 10 minutes old. On the PC, open Pair a phone again for a new one.",
       slow: "Too many tries. Wait a minute, then try again.",
       full: "That PC already has 10 devices. Remove one in its Settings first.",
     }[e.kind] || "Pairing didn't work. Make a new code on the PC and try again.";
+    if (run !== pairRun) return;
     pairBusy(false);
     if (typedFrom || !scanned) {
       showTyped();
@@ -1655,13 +2843,13 @@ async function doPair(p, start) {
         f.focus({ preventScroll: true });
         f.select();
       }
-    } else addStep("confirm-step");
+    } else {
+      codeUsed(e.kind === "code");
+      addStep("confirm-step");
+      if (e.kind === "code") $("rescan-btn").focus();
+    }
     message(text);
   }
-}
-
-function pcKeyOf(pc) {
-  return store.pcKey(pc.app, pc.pc, pc.url);
 }
 
 // A pairing that got no answer: asks the address's /v1/hello, and looks at the PCs paired before, to say why.
@@ -1689,8 +2877,15 @@ function setupAdd() {
     e.preventDefault();
     const url = normalizeAddress($("f-address").value, knownSuffix());
     const code = normalizeCode($("f-code").value);
-    if (!url) return message("Type the PC's address as shown on the PC, like my‑pc.tail1234.ts.net."); // non-breaking hyphens: the example stays in one piece
-    if (!code) return message("The code has 8 letters and numbers, like K7Q2‑9XMP.");
+    // The box that is wrong is marked and has the cursor, so the next key puts it right.
+    const wrong = (id, text) => {
+      message(""); // (the mark of the last try goes)
+      message(text);
+      $(id).setAttribute("aria-invalid", "true");
+      $(id).focus({ preventScroll: true });
+    };
+    if (!url) return wrong("f-address", "Type the PC's address as shown on the PC, like my‑pc.tail1234.ts.net."); // non-breaking hyphens: the example stays in one piece
+    if (!code) return wrong("f-code", "The code has 8 letters and numbers, like K7Q2‑9XMP.");
     scanned = null;
     pairTap({ url, code, app: null, pc: "", name: "" }, true);
   });
@@ -1699,30 +2894,47 @@ function setupAdd() {
   $("done-btn").addEventListener("click", goBack);
   $("done-step").addEventListener("pointerdown", keepDone);
   $("done-step").addEventListener("keydown", keepDone);
+  $("f-address").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || $("f-code").value) return; // the keyboard's Next: on to the code
+    e.preventDefault();
+    $("f-code").focus();
+  });
   $("f-code").addEventListener("input", (e) => {
-    // XXXX-XXXX as it's typed
-    const raw = e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 8);
-    const v = raw.length > 4 ? `${raw.slice(0, 4)}-${raw.slice(4)}` : raw;
-    if (v !== e.target.value) e.target.value = v;
+    const { value, caret } = codeAsTyped(e.target.value, e.target.selectionStart ?? e.target.value.length);
+    if (value === e.target.value) return;
+    e.target.value = value;
+    e.target.setSelectionRange(caret, caret);
   });
 }
 
 // ---------- Settings ----------
 
 function renderAlertSettings() {
-  const st = $("push-state"), btn = $("push-btn"), foot = $("push-foot"), test = $("test-row");
+  if (repairOwed && repairOwed.endpoint === knownEndpoint) repairSays(repairOwed);
+  const st = $("push-state"), btn = $("push-btn"), foot = $("push-foot"), test = $("test-row"), repair = $("repair-row");
   btn.hidden = true;
   test.hidden = true;
+  repair.hidden = true;
   btn.disabled = false;
+  btn.textContent = alertsNow === "stuck" ? "Try again" : "Turn on";
   const words = {
     on: "Alerts are on", off: "Alerts are off", blocked: "Alerts are blocked", install: "Alerts need the Home Screen app",
     old: "Alerts need iOS 16.4 or later", none: "No alerts in this browser", nopc: "Alerts are off", nokey: "Alerts are off",
+    stuck: "Alerts can't be checked", checking: "Checking alerts…",
   };
   st.textContent = words[alertsNow] || "Alerts are off";
   let note = "You get an alert when a PC needs you, a run finishes or stops, or a PC goes quiet mid-run.";
-  if (alertsNow === "off") btn.hidden = false;
-  if (alertsNow === "on") test.hidden = false;
-  if (alertsNow === "nopc") note = "Pair SMU, TabGod or AnyPhone first: alerts turn on as you pair.";
+  if (alertsNow === "off" || alertsNow === "stuck") btn.hidden = false;
+  // Checking looks as "on" does, which it nearly always turns out to be: nothing moves then. Its buttons wait.
+  const checking = alertsNow === "checking";
+  if (alertsNow === "on" || checking) test.hidden = repair.hidden = false;
+  for (const b of [$("test-btn"), $("repair-btn")]) {
+    if (checking) b.dataset.waits = "1";
+    if (b.dataset.waits) b.disabled = checking;
+    if (!checking) delete b.dataset.waits;
+  }
+  if (alertsNow === "stuck") note = setup.STUCK;
+  if (alertsNow === "nopc") note = "Pair Sign Me Up, TabGod or AnyPhone first: alerts turn on as you pair.";
   if (alertsNow === "nokey") note = noKeyText(state.pcs);
   if (turnOnAgain()) {
     st.textContent = "Alerts need turning on again";
@@ -1733,15 +2945,34 @@ function renderAlertSettings() {
   foot.textContent = note;
   // PCs whose alerts can't reach this device, each in its own amber line apart from the note above.
   const lines = [];
-  if (alertsNow === "on") {
-    const keyPcs = keyPcNames();
+  const lost = alertsNow === "on" && alertsLost();
+  if (lost) {
+    st.textContent = "Alerts don't arrive";
+    lines.push(state.lost.again ? setup.lostAgain(matchMedia("(display-mode: standalone)").matches || navigator.standalone === true) : setup.LOST);
+  }
+  $("repair-btn").classList.toggle("ghost", !lost || !!state.lost.again); // the main button when it is the way on
+  if (alertsNow === "on" || checking) {
     const others = push.otherKeyPcs(state.pcs).map(pcName);
-    if (others.length) lines.push(setup.keyWarning(others, keyPcs));
+    if (others.length) lines.push(setup.keyWarning(others));
     const none = state.pcs.filter((p) => !p.vapid);
     if (none.length) lines.push(noKeyText(none));
   }
   $("push-key").textContent = lines.join("\n");
   $("push-key").hidden = !lines.length;
+  drawFoot();
+  drawArrived();
+}
+
+// "Last alert: 14:05.": from the worker's own note, else the newest alert kept (from before it made one).
+async function drawArrived() {
+  const last = $("push-last");
+  last.hidden = alertsNow !== "on" && alertsNow !== "checking";
+  if (last.hidden) return;
+  if (!last.textContent) last.textContent = "\u00a0"; // (its line is there while the phone looks)
+  const lost = alertsLost();
+  arrivedAt = Math.max(past(await store.lastArrived()), ...(await alerts.listAlerts()).map((a) => past(a.got)), past(arrivedAt));
+  setText(last, arrivedAt ? `Last alert: ${whenText(arrivedAt, Date.now())}.` : "No alerts have arrived yet.");
+  if (lost !== alertsLost()) renderAlertSettings();
 }
 
 // PCs that sent no alert key: "<PC> can't send alerts yet. Update <App> on it."
@@ -1756,9 +2987,17 @@ function renderHidden() {
   const n = state.hidden.length;
   $("hidden-apps").hidden = !n;
   $("hidden-count").textContent = `Hidden apps (${n})`;
+  $("hidden-names").textContent = `${network.hiddenNames(state.hidden).join(", ")}.`;
 }
 
+const devsOpen = new Set(); // the PCs whose Devices are open: they stay open when an app adds itself meanwhile
 function renderPcList() {
+  const at = document.activeElement?.dataset.pcBtn;
+  drawPcList();
+  if (at) [...$("pc-list").querySelectorAll("[data-pc-btn]")].find((b) => b.dataset.pcBtn === at)?.focus({ preventScroll: true });
+}
+
+function drawPcList() {
   renderHidden();
   const box = $("pc-list");
   box.replaceChildren();
@@ -1769,10 +3008,10 @@ function renderPcList() {
   const other = new Set(push.otherKeyPcs(state.pcs).map((p) => p.key));
   // One heading per PC, then each app on it with its address and buttons.
   const sorted = [...state.pcs].sort((a, b) => pcName(a).localeCompare(pcName(b), "en", { numeric: true })
-    || (a.pc || "").localeCompare(b.pc || "") || (a.app === "smu" ? -1 : 1));
+    || (machineOf(a) || "").localeCompare(machineOf(b) || "") || (a.app === "smu" ? -1 : 1));
   let lastPc = null;
   for (const pc of sorted) {
-    const id = pc.pc || pcName(pc);
+    const id = machineOf(pc) || pcName(pc);
     if (id !== lastPc) {
       lastPc = id;
       const head = el("div", "row pc-list-head");
@@ -1783,15 +3022,19 @@ function renderPcList() {
     }
     const row = el("div", "row pc-row");
     const txt = el("div", "row-text");
-    txt.append(appBadge(pc.app), el("span", "sub", pc.url.replace(/^https?:\/\//, "")));
-    if (other.has(pc.key)) txt.append(el("span", "sub warn", "Different alert key: no alerts here"));
+    txt.append(appBadge(pc.app), addressText(pc.url));
+    if (other.has(pc.key)) txt.append(el("span", "sub warn", "Can't send alerts here"));
     const actions = el("div", "row-actions");
-    actions.append(
-      button("Devices", "btn small ghost", (e) => toggleDevices(pc, row, e.currentTarget)),
-      button("Remove", "btn small danger", () => removePc(pc)),
-    );
+    const devices = button(devsOpen.has(pc.key) ? "Hide" : "Devices", "btn small ghost", (e) => toggleDevices(pc, row, e.currentTarget));
+    const remove = button("Remove", "btn small danger", (e) => removePc(pc, e.currentTarget));
+    devices.dataset.pcBtn = `devices ${pc.key}`;
+    remove.dataset.pcBtn = `remove ${pc.key}`;
+    devices.setAttribute("aria-expanded", "false");
+    for (const b of [devices, remove]) describedBy(b, `pc-${pc.key}`, txt); // which app, on which PC
+    actions.append(devices, remove);
     row.append(txt, actions);
     box.append(row);
+    if (devsOpen.has(pc.key)) toggleDevices(pc, row, devices);
   }
 }
 
@@ -1799,8 +3042,12 @@ async function toggleDevices(pc, row, btn) {
   const next = row.nextElementSibling;
   if (next && next.classList.contains("devs")) {
     btn.setAttribute("aria-expanded", "false");
+    btn.textContent = "Devices";
+    devsOpen.delete(pc.key);
     return next.remove();
   }
+  devsOpen.add(pc.key);
+  btn.textContent = "Hide";
   btn.setAttribute("aria-expanded", "true");
   const box = el("div", "devs");
   box.append(el("p", "muted", "Loading…"));
@@ -1808,7 +3055,7 @@ async function toggleDevices(pc, row, btn) {
   try {
     const r = await pcApi.devices(pc);
     box.replaceChildren();
-    for (const d of Array.isArray(r.devices) ? r.devices : []) {
+    for (const d of (Array.isArray(r.devices) ? r.devices : []).filter((x) => x && typeof x === "object")) {
       const line = el("div", "row");
       const name = typeof d.name === "string" ? d.name.slice(0, 40) : "Device";
       const icon = el("span", "pc-icon"); // the same box as the PC's own icon, so the lines under it line up
@@ -1817,15 +3064,22 @@ async function toggleDevices(pc, row, btn) {
       label.append(el("span", "sub", d.push ? "Gets alerts" : "No alerts"));
       line.append(icon, label);
       if (!d.me) {
-        line.append(button("Remove", "btn small danger", async () => {
-          if (!confirm(`Remove ${name} from ${pcName(pc)}? It stops getting status and alerts from this PC.`)) return;
-          try {
-            await pcApi.removeDevice(pc, String(d.id));
-            line.remove();
-          } catch {
-            alert(`Couldn't remove ${name}. Check that ${pcName(pc)} is reachable.`);
-          }
-        }));
+        const remove = button("Remove", "btn small danger", async (e) => {
+          const b = e.currentTarget;
+          if (!(await ask({ title: `Remove ${name}?`, text: `It stops getting status and alerts from ${d.phone ? "all your PCs" : pcName(pc)}.`, yes: "Remove", danger: true }))) return;
+          await busy(b, "Removing…", async () => {
+            try {
+              await pcApi.removeDevice(pc, String(d.id)).catch((err) => {
+                if (err.status !== 404) throw err; // (it was removed already)
+              });
+              line.remove();
+            } catch {
+              tell(`Couldn't remove ${name}`, `Check that ${pcName(pc)} is reachable, then try again.`);
+            }
+          });
+        });
+        describedBy(remove, `dev-${pc.key}-${d.id}`, label);
+        line.append(remove);
       }
       box.append(line);
     }
@@ -1834,31 +3088,66 @@ async function toggleDevices(pc, row, btn) {
     // A refused token is a PC that answers: "can't reach" would send the person to Tailscale for nothing.
     box.replaceChildren(el("p", "muted", e && e.kind === "token"
       ? `${pcName(pc)} no longer knows this device. Tap Remove, then pair it again.`
-      : `Can't reach ${pcName(pc)} right now.`));
+      : `Can't reach ${pcName(pc)} right now. ${setup.reachHint(reachWhy.get(pc.key), { device: pcName(pc), app: pc.app, here: hereWords() })}`));
   }
 }
 
-async function removePc(pc) {
+async function removePc(pc, btn) {
   const name = pcName(pc);
-  if (!confirm(`Remove ${name} (${APP_NAMES[pc.app]})? This device stops showing it and getting its alerts.`)) return;
-  let told = true;
-  try {
-    await pcApi.removeDevice(pc, "me");
-  } catch (e) {
-    told = e.kind === "token";
-  }
-  // Hidden too: the other apps on the owner's PCs don't add it back by itself (Settings, Show again).
-  state = { ...store.removePc(state, pc.key), hidden: network.hide(state.hidden, pc.app, pc.url) };
-  live.delete(pc.key);
+  if (!(await ask({ title: `Remove ${APP_NAMES[pc.app]} on ${name}?`, text: "This device stops showing it and getting its alerts. It stays away until you tap Show again under Hidden apps in Settings, or pair it again.", yes: "Remove", danger: true }))) return;
+  let fault = null;
+  // Gone from here first, also when the app is closed the next moment. Hidden too: the other apps on the owner's PCs don't
+  // add it back by itself (Settings, Show again), nor does a sync that is out right now. Until the app there has heard it,
+  // it goes on sending alerts: the removal is owed, and sent when it answers (network.tellHidden).
+  const k = network.appKey(pc.app, pc.url), last = state.pcs.find((p) => p.key === pc.key) || pc;
+  const owed = { token: last.token, ...(last.oldToken ? { old: last.oldToken } : {}), pc: last.pc || "" };
+  state = { ...store.removePc(state, pc.key), hidden: network.hide(state.hidden, pc.app, pc.url), hiddenTold: { ...state.hiddenTold, [k]: owed } };
+  forgetRemoved();
   persist();
+  await busy(btn, "Removing…", async () => {
+    const speaks = api.hello(last.url).catch(() => null);
+    const kept = await alerts.listAlerts();
+    const settle = async (hello) => keepTold(k, await network.toldNow(hello, last.app, owed.pc, async (app, id) => kept.find((a) => a.app === app && a.pc === id)?.id));
+    try {
+      await network.removeHere({ url: last.url, token: owed.token, old: owed.old, remove: (url, token) => api.removeDevice({ url, token }, "me") });
+    } catch (e) {
+      if (e.kind !== "token") return void (fault = e);
+      if (state.hiddenTold[k]?.token === owed.token) keepTold(k, null); // that app doesn't know this device any more
+      return;
+    }
+    if (state.hiddenTold[k]?.token !== owed.token) return; // a sync told it meanwhile
+    await settle({ network: 2 }); // (at once: a sync now must not tell it again)
+    const hello = await speaks;
+    if (state.hiddenTold[k] && !state.hiddenTold[k].token) await settle(hello);
+  });
   persistLast();
   renderPcList();
+  badge();
   refreshAlerts();
-  if (!told) alert(`${name} couldn't be reached. Also remove ${state.deviceName} in ${APP_NAMES[pc.app]}'s Settings on that PC.`);
+  if (fault) {
+    tell(fault.kind === "offline" ? `${name} couldn't be reached` : `${APP_NAMES[pc.app]} on ${name} had a problem`,
+      `It's gone from this device. Its alerts stop once ${fault.kind === "offline" ? "that PC answers again" : "it works again"} while Let Me Know is open.`);
+  }
+}
+
+// This device's name, told to one PC. A PC that doesn't answer now is told when it next does (fetchPc).
+async function sendName(pc) {
+  let owed = false;
+  try {
+    await pcApi.setMe(pc, { name: state.deviceName });
+  } catch (e) {
+    owed = e.kind === "offline";
+  }
+  const cur = state.pcs.find((p) => p.key === pc.key);
+  if (!cur || !!cur.nameOwed === owed) return;
+  state = store.updatePc(state, pc.key, { nameOwed: owed });
+  persist();
 }
 
 function openSettings(push = true, back = false) {
   $("device-name").value = state.deviceName;
+  devsOpen.clear();
+  $("test-msg").hidden = $("hidden-msg").hidden = true;
   $("about").textContent = `Let Me Know ${VERSION}`;
   renderPcList();
   refreshAlerts();
@@ -1868,31 +3157,25 @@ function openSettings(push = true, back = false) {
 }
 
 function setupSettings() {
+  setLinks($("settings"));
   $("open-settings").addEventListener("click", () => openSettings());
   $("open-add").addEventListener("click", openAdd);
   $("open-alerts").addEventListener("click", () => openAlertList());
   $("push-btn").addEventListener("click", (e) => turnOnAlerts(e.currentTarget));
-  $("unhide-btn").addEventListener("click", () => {
-    state = { ...state, hidden: [] };
-    persist();
-    renderHidden();
-    netSync(); // they come back with this sync
+  $("show-whatsnew").addEventListener("click", () => {
+    const w = whatsNew.again(VERSION);
+    if (w) showWhatsNew(w, true);
   });
-  $("test-btn").addEventListener("click", async () => {
-    const b = $("test-btn");
-    b.disabled = true;
-    const ready = state.pcs.filter((p) => p.pushEndpoint && p.pushEndpoint === knownEndpoint);
-    const pc = ready.find((p) => !live.get(p.key)?.error) || ready[0] || state.pcs[0];
-    try {
-      await pcApi.testPush(pc);
-      b.textContent = "Sent";
-    } catch {
-      b.textContent = "Failed";
-    }
-    setTimeout(() => {
-      b.textContent = "Send";
-      b.disabled = false;
-    }, 2500);
+  $("unhide-btn").addEventListener("click", (e) => busy(e.currentTarget, "Looking…", async () => {
+    $("hidden-msg").hidden = true;
+    const left = await showAgain();
+    $("hidden-msg").textContent = left;
+    $("hidden-msg").hidden = !left;
+  }));
+  $("test-btn").addEventListener("click", sendTest);
+  $("repair-btn").addEventListener("click", repairAlerts);
+  $("device-name").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") e.target.blur(); // the keyboard's Done: it goes away, and the name is kept
   });
   $("device-name").addEventListener("change", async (e) => {
     const name = e.target.value.trim().slice(0, 40);
@@ -1902,7 +3185,7 @@ function setupSettings() {
     }
     state = { ...state, deviceName: name };
     persist();
-    await Promise.all(state.pcs.map((pc) => pcApi.setMe(pc, { name }).catch(() => {})));
+    await Promise.all(state.pcs.map(sendName));
   });
   for (const b of document.querySelectorAll("[data-theme-pick]")) {
     b.addEventListener("click", () => {
@@ -1915,11 +3198,33 @@ function setupSettings() {
 
 // ---------- Service worker, updates ----------
 
-// The "Updating Let Me Know" card: up from the Update tap until the page reloads; after 10 s it says to reopen.
-function showUpdating() {
-  const started = Date.now();
-  $("update").hidden = true;
-  $("updating").hidden = false;
+// Draws where an update is (lib/updating.mjs): the bar at the bottom, or the card.
+function drawUpdate({ phase, text, fraction }) {
+  const T = updatingCard.TEXT;
+  const bar = phase === "offer" || phase === "elsewhere";
+  $("update").hidden = !bar;
+  if (bar) {
+    $("update-text").textContent = text;
+    $("update-btn").textContent = phase === "offer" ? T.offerButton : T.elsewhereButton;
+  }
+  const card = $("updating"), failed = phase === "failed";
+  card.dataset.phase = phase;
+  if (phase !== "updating" && !failed) return closeDialog(card);
+  $("updating-title").textContent = failed ? T.failedHeading : T.heading;
+  setText($("updating-status"), text);
+  // Read out: only what someone who waits needs to know, not every file and step (its title and foot are read as it opens).
+  setText($("updating-said"), failed ? `${T.failedHeading}. ${text}` : text === T.slow ? text : "");
+  $("updating-bar").hidden = failed;
+  $("updating-bar").setAttribute("aria-valuenow", String(Math.round(fraction * 4) * 25)); // (in quarters: some screen readers say or sound every change)
+  $("updating-bar").firstElementChild.style.transform = `scaleX(${fraction})`;
+  $("updating-foot").hidden = failed;
+  $("updating-actions").hidden = !failed;
+  openDialog(card);
+  if (failed) $("updating-retry").focus();
+}
+
+function pressUpdate() {
+  updater?.press();
   fetch("sw.js", { cache: "no-store" })
     .then((r) => (r.ok ? r.text() : ""))
     .then((t) => {
@@ -1928,106 +3233,129 @@ function showUpdating() {
       $("updating-version").hidden = !line;
     })
     .catch(() => {});
-  setTimeout(() => {
-    $("updating-status").textContent = updatingCard.statusText(Math.max(Date.now() - started, updatingCard.SLOW_MS));
-  }, updatingCard.SLOW_MS);
 }
 
-// The "What's new" card: once per version, on the first open after an update. A first open only remembers the version.
+function watchUpdates(reg) {
+  updater?.stop();
+  updater = updatingCard.createUpdater({
+    reg, container: navigator.serviceWorker, show: drawUpdate, reload: () => location.reload(),
+    idle: () => document.hidden && !$("home").hidden, // nothing half typed is lost
+  });
+}
+
+function setupUpdates() {
+  $("update-btn").addEventListener("click", pressUpdate);
+  $("updating-retry").addEventListener("click", pressUpdate);
+  $("updating-close").addEventListener("click", () => updater?.close());
+  const card = $("updating");
+  card.addEventListener("cancel", (e) => {
+    e.preventDefault(); // Esc closes only a failed update
+    updater?.close();
+  });
+  card.addEventListener("close", () => {
+    if (card.dataset.phase === "updating") openDialog(card); // some browsers close it on a second Esc all the same
+  });
+}
+
+// The "What's new" card: once per version, on the first open after an update (the page behind stays usable), and from
+// Settings. A first open only remembers the version.
+let newsModal = false; // opened from Settings, over the page
+function showWhatsNew({ version, groups, more }, modal) {
+  newsModal = modal;
+  $("whatsnew-version").textContent = `Version ${version}`;
+  $("whatsnew-list").replaceChildren(...groups.flatMap((g) => {
+    const ul = el("ul");
+    ul.append(...g.points.map((p) => el("li", null, p)));
+    return [group(g.title), ul];
+  }));
+  const text = whatsNew.moreText(more);
+  $("whatsnew-more").textContent = text;
+  $("whatsnew-more").hidden = !text;
+  openDialog($("whatsnew"), modal);
+  $("whatsnew-ok").focus({ preventScroll: true });
+}
+
+let newsDue = null; // whatsNew.plan's answer, until it has been shown: an app opened from an alert shows the alert first
 function setupWhatsNew() {
-  let seen = "";
   try {
-    seen = localStorage.getItem(whatsNew.KEY) || "";
+    newsDue = whatsNew.plan(localStorage.getItem(whatsNew.KEY) || "", VERSION);
   } catch {
     return; // no storage: never show, never repeat
   }
-  const p = whatsNew.plan(seen, VERSION);
-  if (p.store) {
-    try {
-      localStorage.setItem(whatsNew.KEY, p.store);
-    } catch {
-      // best effort
-    }
-  }
-  if (!p.show) return;
-  const card = $("whatsnew");
-  $("whatsnew-version").textContent = `Version ${p.show.version}`;
-  $("whatsnew-list").replaceChildren(
-    ...p.show.points.map((t) => {
-      const li = document.createElement("li");
-      li.textContent = t;
-      return li;
-    }),
-  );
-  const more = whatsNew.moreText(p.show.more);
-  $("whatsnew-more").textContent = more;
-  $("whatsnew-more").hidden = !more;
-  const close = () => {
-    card.hidden = true;
-    removeEventListener("keydown", onKey, true);
-  };
-  const onKey = (e) => {
-    if (e.key !== "Escape") return;
-    e.stopImmediatePropagation();
-    close();
-  };
-  $("whatsnew-ok").onclick = close;
-  addEventListener("keydown", onKey, true);
-  card.hidden = false;
+  if (!newsDue.show || (!pendingOpen && !$("home").hidden)) showNews();
 }
 
-async function setupWorker() {
-  if (!("serviceWorker" in navigator)) return null;
+function showNews() {
+  const p = newsDue;
+  newsDue = null;
   try {
-    swReg = await navigator.serviceWorker.register("sw.js", { scope: "./", updateViaCache: "none" });
+    if (p.store) localStorage.setItem(whatsNew.KEY, p.store);
   } catch {
-    return null;
+    return;
   }
-  const offer = (w) => {
-    if (!w) return;
-    $("update").hidden = false;
-    $("update-btn").onclick = () => {
-      updating = true;
-      showUpdating();
-      w.postMessage("skip-waiting");
-    };
-  };
-  if (swReg.waiting && navigator.serviceWorker.controller) offer(swReg.waiting);
-  swReg.addEventListener("updatefound", () => {
-    const w = swReg.installing;
-    w?.addEventListener("statechange", () => {
-      if (w.state === "installed" && navigator.serviceWorker.controller) offer(w);
-    });
+  if (p.show) showWhatsNew(p.show, false);
+}
+
+// The worker, set up on opening, and again when its first install didn't go through (a file that didn't load): the
+// browser forgets such a worker altogether, and without one there are no alerts and no opening offline.
+let registering = null;
+function checkWorker() {
+  if (!("serviceWorker" in navigator) || registering) return;
+  if (swReg && (swReg.installing || swReg.waiting || swReg.active)) return;
+  registering = swReady = navigator.serviceWorker.register("sw.js", { scope: "./", updateViaCache: "none" }).then((reg) => {
+    if (reg !== swReg) watchUpdates(reg);
+    swReg = reg;
+    reg.update().catch(() => {});
+    return reg;
+  }, () => null).finally(() => {
+    registering = null;
   });
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!updating) return; // the first install taking over: nothing to reload
-    updating = false;
-    location.reload();
-  });
-  // From the worker: an alert was tapped (open that PC/task), or one arrived (refresh now).
+}
+
+function setupWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  setupUpdates();
+  // Listened to before the worker is asked for: an alert tapped while the app was still loading has its message waiting.
+  // From the worker: an alert was tapped (open that PC/task), one arrived (refresh now), or a new version is on its way.
   navigator.serviceWorker.addEventListener("message", (e) => {
     const d = e.data || {};
     if (d.type === "open" && typeof d.pc === "string") {
       const reply = answerFromParams(new URLSearchParams({ q: String(d.question || ""), answer: String(d.answer || "") }));
-      pendingOpen = { pc: d.pc, app: String(d.app || ""), task: String(d.task || ""), reply,
-        alert: typeof d.alert === "string" ? d.alert : "", until: Date.now() + 30_000 };
-      if (!$("add").hidden || !$("settings").hidden) show("home");
-      if (pendingOpen.alert && !reply) tryOpen();
-      refresh();
+      endAsk(false); // a card that is open was about something else
+      closeDialog($("whatsnew"));
+      const want = wantOpen({ pc: d.pc, app: String(d.app || ""), task: String(d.task || ""), reply, alert: typeof d.alert === "string" ? d.alert : "" });
+      if (!(want.alert && !reply) && $("home").hidden && !detailOf) listInstead();
+      pendingOpen = want;
+      tryOpen();
+      refresh(true);
     } else if (d.type === "refresh") {
-      unreadDot();
-      if (alertOf === "") openAlertList(false, false, true); // the list is open: show the new one
-      if (state.pcs.length) refresh();
-    }
+      if (Number(d.at)) noteArrival(Number(d.at));
+      if (d.kind === "test") testCame?.(d);
+      needsKept = ""; // the worker has counted this one: the app's own count goes over it
+      if (alertOf === "") fillAlertList(); // the list is open: show the new one
+      else unreadDot();
+      if (state.pcs.length) refresh(true);
+    } else if (d.type === "address") {
+      syncAlerts({ again: true }); // the browser changed this device's push address
+    } else if (d.type === "progress") updater?.progress(Number(d.done), Number(d.total));
   });
-  setInterval(() => swReg.update().catch(() => {}), 30 * 60 * 1000);
-  swReg.update().catch(() => {});
-  return swReg;
+  checkWorker();
+  setInterval(lookForUpdate, 30 * 60 * 1000);
 }
 
-function onOpen() {
-  if (state.pcs.length) startPolling();
+function lookForUpdate() {
+  checkWorker();
   swReg?.update().catch(() => {});
+}
+
+// The app is looked at: just opened, or in front again.
+function onOpen() {
+  adoptSaved();
+  for (const l of live.values()) l.offAt = 0; // a clock can have been set while nobody looked
+  render(); // answers from before a long sleep are old now (isFresh)
+  if (!$("add").hidden && !$("scan-step").hidden && !scanner) startCamera();
+  if (state.pcs.length) startPolling();
+  if (swReg) lookForUpdate();
   // Every open: permission may have changed in Settings, the subscription may have gone or moved, or a PC may have
   // dropped it. Subscribing here happens only where permission is already granted.
   syncAlerts({ check: true });
@@ -2046,12 +3374,28 @@ function init() {
   }
   applyTheme();
   wide.addEventListener("change", renderList);
+  for (const m of wider) m.addEventListener("change", renderList);
+  // The network went or came back: said at once, and the PCs are asked again without waiting for the next round.
+  addEventListener("offline", renderList);
+  addEventListener("online", () => {
+    renderList();
+    if (document.hidden || !state.pcs.length) return;
+    refresh(true);
+    netSync();
+  });
+  addEventListener("storage", (e) => {
+    if (e.key === store.KEY) adoptSaved();
+  });
+  setupDoubleTap();
+  setupList();
+  setupDialogs();
   $("drops-clear").addEventListener("click", clearAllDrops);
   setupAdd();
   setupSettings();
   setupPull();
   for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", goBack);
   setupDetail();
+  setupQuefix();
   setupAlerts();
   if (pendingOpen && pendingOpen.alert && !pendingOpen.reply) tryOpen(); // opened from an alert: its page at once
   document.addEventListener("click", (e) => {
@@ -2068,15 +3412,24 @@ function init() {
   if (!(supported === "ok" && permission() === "granted")) refreshAlerts(null, null);
   setInterval(tick, 1000);
   setInterval(() => {
-    if (!document.hidden) netSync();
+    if (document.hidden) return;
+    netSync();
+    syncAlerts({ check: true }); // an app left open for hours: the push address may have changed, or a PC dropped it
   }, network.SYNC_MS);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) stopPolling();
-    else onOpen();
+    if (document.hidden) {
+      hides++;
+      stopPolling();
+      needsKept = "";
+      badge(); // what the person has seen as the app goes out of sight, for the number while it is closed
+      stopScan(); // the camera never stays on behind another app; it starts again with the page (onOpen)
+      fingerOn = ""; // a screen locked under a finger may never say that it was lifted
+      pressing = false;
+    } else onOpen();
   });
-  swReady = setupWorker();
+  setupWorker();
   setupWhatsNew();
-  onOpen();
+  if (!document.hidden) onOpen(); // a page that opens (or reloads itself) in the background waits until it is looked at
 }
 
 init();

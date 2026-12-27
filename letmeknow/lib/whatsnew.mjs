@@ -1,15 +1,34 @@
-// The "What's new in Let Me Know" card: shown once, on the first open of a new version after an update.
+// The "What's new in Let Me Know" card: opens once, on the first open of a new version after an update, and again
+// from Settings whenever it is wanted.
 export const KEY = "lmk.whatsNewSeen";
 export const MAX_POINTS = 8;
+export const GROUPS = [["new", "New"], ["better", "Better"], ["fixed", "Fixed"]];
 
-// Plain-English points per version, newest release last. Add the entry for a version when you release it:
-// a test fails when the current version has none.
+// Plain-English points per version, newest release last: { new: [], better: [], fixed: [] }, each group optional.
+// Add the entry for a version when you release it: a test fails when the current version has none.
 export const WHATS_NEW = {
-  "2.7.2": [
-    "When you tap Update, a card now says \u201CUpdating Let Me Know\u201D, with the new version number and a moving bar, until the app reopens by itself.",
-    "The first time you open a new version, a \u201CWhat\u2019s new\u201D card lists the changes in plain words. Tap Got it, or press Esc, to close it.",
-    "The card shows once per version, never on a first install, and you can use the app behind it.",
-  ],
+  "2.7.2": {
+    new: [
+      "When you tap Update, a card now says “Updating Let Me Know”, with the new version number, until the app reopens by itself.",
+      "The first time you open a new version, a “What’s new” card lists the changes in plain words.",
+    ],
+  },
+  "2.8.0": {
+    new: [
+      "Pair one app on one PC, and your other apps are added within two minutes.",
+      "A test alert now says whether it really arrived. If alerts stop coming, tap Repair in Settings.",
+    ],
+    better: [
+      "Each PC shows as soon as it answers. One that is off no longer holds up the others.",
+      "Answer a PC right on the alert’s page.",
+      "QueFix shows who is near the front first, and never calls an old reading live.",
+      "Shorter texts, and every page fits its screen, from a small phone to a very wide monitor.",
+    ],
+    fixed: [
+      "An update that can’t finish says so and lets you try again.",
+      "Old work no longer shows as still running after a break.",
+    ],
+  },
 };
 
 const num = (v) => String(v).split(".").map((n) => parseInt(n, 10) || 0);
@@ -25,6 +44,21 @@ export function compareVersions(a, b) {
   return 0;
 }
 
+// The points of some versions (newest first) under New, Better and Fixed: at most MAX_POINTS in all, then a count.
+function grouped(versions, notes) {
+  let room = MAX_POINTS;
+  let more = 0;
+  const groups = [];
+  for (const [id, title] of GROUPS) {
+    const all = versions.flatMap((v) => notes[v][id] || []);
+    const points = all.slice(0, room);
+    room -= points.length;
+    more += all.length - points.length;
+    if (points.length) groups.push({ title, points });
+  }
+  return { groups, more };
+}
+
 // What to show on this open: null (nothing, and nothing to store unless `store` is set), or the card's content.
 // `seen` is the last version shown ("" on a first open); `store` is the version to remember afterwards, or null.
 export function plan(seen, current, notes = WHATS_NEW) {
@@ -33,13 +67,16 @@ export function plan(seen, current, notes = WHATS_NEW) {
   const versions = Object.keys(notes)
     .filter((v) => compareVersions(v, seen) > 0 && compareVersions(v, current) <= 0)
     .sort((a, b) => compareVersions(b, a));
-  const all = versions.flatMap((v) => notes[v]);
-  if (!all.length) return { show: null, store: current };
-  const points = all.slice(0, MAX_POINTS);
-  const more = all.length - points.length;
-  return { show: { version: current, points, more }, store: current };
+  const g = grouped(versions, notes);
+  return { show: g.groups.length ? { version: current, ...g } : null, store: current };
+}
+
+// The card opened by hand: the running version's points, or the newest there are before it. null when there are none.
+export function again(current, notes = WHATS_NEW) {
+  const v = Object.keys(notes).filter((x) => compareVersions(x, current) <= 0).sort((a, b) => compareVersions(b, a))[0];
+  return v ? { version: v, ...grouped([v], notes) } : null;
 }
 
 export function moreText(n) {
-  return n > 0 ? `\u2026and ${n} smaller change${n === 1 ? "" : "s"}` : "";
+  return n > 0 ? `…and ${n} smaller change${n === 1 ? "" : "s"}` : "";
 }

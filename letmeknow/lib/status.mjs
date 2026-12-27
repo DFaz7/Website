@@ -1,7 +1,7 @@
 // Pure helpers: reading a PC's /v1/status, the time-left words, pairing text. No DOM, so node --test covers them.
 
 const APPS = ["smu", "tabgod", "anyphone"];
-export const APP_NAMES = { smu: "SMU", tabgod: "TabGod", anyphone: "AnyPhone" };
+export const APP_NAMES = { smu: "Sign Me Up", tabgod: "TabGod", anyphone: "AnyPhone" };
 
 // Which app a PC's address belongs to when nothing else says: each app has its own port through `tailscale serve`
 // (PROTOCOL.md): TabGod 8443, AnyPhone 8444, SMU the plain https address.
@@ -21,6 +21,9 @@ function count(v) {
   return typeof n === "number" && Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
 
+// (a figure no run takes, over ten years, is no figure: it would be past the last date there is)
+const seconds = (v) => (count(v) > 10 * 366 * 86_400 ? null : count(v));
+
 function when(v) {
   if (typeof v !== "string" || !v) return null;
   const t = Date.parse(v);
@@ -35,7 +38,19 @@ export function scrub(s) {
     .replace(/\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b/gi, "[address]");
 }
 
-const text = (v, max) => scrub(str(v, max));
+// Sign Me Up's own messages call it SMU and It Wasn't Me IWM: people read the full names. Not inside a file name, an
+// address or a longer word, and not in `names` (a task or a PC someone called that). (No lookbehind: iOS before 16.4
+// can't read it. The worker has the same, sw.js.)
+export function fullNames(s, names = []) {
+  const keep = names.filter((n) => n && /SMU|IWM/.test(n)).sort((a, b) => b.length - a.length);
+  const parts = keep.length ? s.split(new RegExp(`(${keep.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`)) : [s];
+  return parts.map((part, i) => (i % 2 ? part : part
+    .replace(/\b([Aa])n SMU\b/g, "$1 SMU")
+    .replace(/(^|[^\w./\\-])(SMU|IWM)(?![\w/\\-]|\.\w)/g, (m, before, app) => before + (app === "SMU" ? "Sign Me Up" : "It Wasn't Me")))).join("");
+}
+
+// A PC's sentence as it is shown: masked, with full names, and cut to `max`.
+const text = (v, max, names) => str(typeof v === "string" ? fullNames(scrub(v.replace(/\s+/g, " ").trim()), names) : "", max);
 
 const RESULTS = ["failed", "skipped"];
 
@@ -58,20 +73,20 @@ export function normalizeQuestion(raw) {
 }
 
 // The optional `detail` of a task (PROTOCOL.md): null when missing or unusable; at most 5 recent problems, newest first.
-export function normalizeDetail(raw) {
+export function normalizeDetail(raw, names = []) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const recent = (Array.isArray(raw.recent) ? raw.recent : [])
     .filter((x) => x && typeof x === "object")
-    .map((x) => ({ at: when(x.at), result: RESULTS.includes(x.result) ? x.result : "failed", reason: text(x.reason, 200) }))
+    .map((x) => ({ at: when(x.at), result: RESULTS.includes(x.result) ? x.result : "failed", reason: text(x.reason, 200, names) }))
     .filter((x) => x.reason || x.at != null)
     .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
     .slice(0, 5);
   return {
     kind: /^[a-z_]{1,24}$/.test(raw.kind || "") ? raw.kind : "",
-    step: text(raw.step, 80),
-    page: text(raw.page, 80),
+    step: text(raw.step, 80, names),
+    page: text(raw.page, 80, names),
     since: when(raw.since),
-    whatToDo: text(raw.what_to_do, 240),
+    whatToDo: text(raw.what_to_do, 240, names),
     recent,
     question: normalizeQuestion(raw.question),
   };
@@ -81,15 +96,20 @@ export function normalizeDetail(raw) {
 export function normalizeStatus(raw) {
   const r = raw && typeof raw === "object" ? raw : {};
   const d = r.device && typeof r.device === "object" ? r.device : {};
+  const ids = new Set();
   const tasks = (Array.isArray(r.tasks) ? r.tasks : [])
     .filter((t) => t && typeof t === "object")
     .map((t, i) => {
-      const reason = text(t.needs_you_reason, 300);
+      const names = [str(t.name, 80), str(d.name, 40)];
+      const reason = text(t.needs_you_reason, 300, names);
+      let id = str(String(t.id ?? i), 64) || String(i);
+      while (ids.has(id)) id += `~${i}`; // two tasks with one id would show, and open, as one
+      ids.add(id);
       return {
-        perPersonSeconds: count(t.per_person_seconds),
-        gapSeconds: count(t.gap_seconds),
-        detail: normalizeDetail(t.detail),
-        id: str(String(t.id ?? i), 64) || String(i),
+        perPersonSeconds: seconds(t.per_person_seconds),
+        gapSeconds: seconds(t.gap_seconds),
+        detail: normalizeDetail(t.detail, names),
+        id,
         name: str(t.name, 80) || "Task",
         done: count(t.done),
         failed: count(t.failed),
@@ -98,7 +118,7 @@ export function normalizeStatus(raw) {
         needsYou: t.needs_you === true || (t.needs_you == null && reason !== ""),
         reason,
         learned: t.learned === true ? true : t.learned === false ? false : null,
-        etaSeconds: count(t.eta_seconds),
+        etaSeconds: seconds(t.eta_seconds),
         etaAt: when(t.eta_at),
       };
     });
@@ -126,6 +146,8 @@ export function normalizeIdentity(raw) {
 
 // ---------- QueFix (TabGod's window order, PROTOCOL.md) ----------
 
+export const QUEFIX_TASK = "quefix"; // its id in TabGod's tasks and alerts
+
 // TabGod's optional `quefix`: null when missing or unusable. Rows sure first, then by rank, at most 100; names masked again here and
 // "Window <rank>" when blank; at most 5 out-of-order pairs.
 export function normalizeQuefix(raw) {
@@ -148,36 +170,107 @@ export function normalizeQuefix(raw) {
     // shortest queue. Sorting by rank alone moved unsure rows back between sure ones, out of number order.
     .sort((a, b) => (a.sure === b.sure ? 0 : a.sure ? -1 : 1) || a.rank - b.rank)
     .slice(0, 100);
-  const pairs = (Array.isArray(raw.out_of_order) ? raw.out_of_order : [])
+  const sent = (Array.isArray(raw.out_of_order) ? raw.out_of_order : [])
     .filter((x) => x && typeof x === "object")
     .map((x) => ({ first: text(String(x.first ?? ""), 80), then: text(String(x.then ?? ""), 80) }))
     .filter((x) => x.first && x.then)
     .slice(0, 5);
-  const outCount = count(raw.out_of_order_count);
-  const out = outCount ?? pairs.length;
+  // Each window under the name it has in the list. `first` is always the one closer to the front (TabGod's
+  // windows_out_of_order): a pair that says otherwise than the rows would have a person sort the wrong way, and is only counted.
+  const pairs = sent.map((x) => ({ a: pairRow(rows, x.first), b: pairRow(rows, x.then), ...x }))
+    .filter(({ a, b }) => !a || !b || !a.sure || !b.sure || a.rank < b.rank)
+    .map(({ a, b, first, then }) => ({ first: a?.name || first, then: b?.name || then }));
+  const out = Math.max(count(raw.out_of_order_count) ?? 0, sent.length);
+  const windows = Math.max(count(raw.windows) ?? 0, rows.length);
+  // TabGod judges the order by the readings it is sure of: with fewer than two of them there is no order to speak of,
+  // though it answers "in order" (it found nothing wrong).
+  const order = out || raw.in_order === false ? "out" : rows.filter((r) => r.sure).length > 1 ? "in" : "unknown";
   return {
     live: raw.live === true,
     scannedAt: when(raw.scanned_at),
-    windows: count(raw.windows) ?? rows.length,
+    windows,
+    // Windows that showed no queue number. Not known where the list was cut at 100.
+    numberless: rows.length < 100 ? windows - rows.length : 0,
     desktops: count(raw.desktops),
-    inOrder: raw.in_order === true || (raw.in_order == null && out === 0),
+    order,
     outOfOrderCount: out,
     outOfOrder: pairs,
-    nearCount: count(raw.near_count) ?? rows.filter((r) => r.near).length,
+    nearCount: Math.max(count(raw.near_count) ?? 0, rows.filter((r) => r.near).length),
+    unsure: rows.filter((r) => !r.sure).length,
     rows,
   };
 }
 
-// "QueFix live · 24 windows · all in order", "QueFix · 24 windows · 2 out of order" (a manual scan),
-// "QueFix live · 24 windows · 2 near front" (profiles above 90% or under 1,000 in the queue), or both.
-export function quefixLine(q) {
-  const n = q.windows;
-  const parts = [`QueFix${q.live ? " live" : ""}`, `${n} ${n === 1 ? "window" : "windows"}`];
-  if (q.nearCount) parts.push(`${q.nearCount} near front`);
-  if (!q.inOrder) parts.push(`${q.outOfOrderCount || q.outOfOrder.length || "some"} out of order`);
-  else if (!q.nearCount) parts.push("all in order");
-  return parts.join(" · ");
+// ---------- How old a QueFix reading is, and whether it is live ----------
+
+// A scan's time is the PC's clock. `last_seen` of this device in GET /v1/devices is that same clock at the moment of the
+// call, so the two together say how far the clocks are apart, whichever one is wrong: { off } in ms, the PC's less this
+// device's. Without it (an older or failing app) the clocks are taken as right, but a scan can't be still to come.
+export function clockOff(lastSeen, askedAt, answeredAt, scannedAt = null) {
+  const seen = when(lastSeen);
+  if (seen != null) {
+    const off = seen + 500 - (askedAt + answeredAt) / 2; // (whole seconds, cut)
+    return Math.abs(off) < 1500 ? 0 : off;
+  }
+  return Math.max(0, (scannedAt ?? 0) - answeredAt);
 }
+
+// ms since the scan ended; null while it isn't known.
+export function scanAge(q, off, now) {
+  return q.scannedAt == null || off == null ? null : Math.max(0, now + off - q.scannedAt);
+}
+
+// TabGod scans without a break, or every N seconds (60 when nothing else was picked), and a scan of 100 windows takes about
+// 15 s. The time from one scan to the next is seen here from the scans' own times; `gaps` are the last two.
+const LIVE_MS = 90_000, GAP_MAX_MS = 10 * 60_000;
+export function scanGaps(gaps, was, scannedAt) {
+  const gap = was != null && scannedAt != null ? scannedAt - was : 0;
+  return gap > 0 && gap <= GAP_MAX_MS ? [...gaps, gap].slice(-2) : gaps;
+}
+export const liveLimit = (gaps = []) => (gaps.length ? Math.max(LIVE_MS, 1.5 * Math.min(...gaps) + 30_000) : LIVE_MS);
+
+// { live, old, text }. live: the PC answers, live mode is on there and the reading is as new as its scans come. old: what is
+// shown may no longer be so (a scan made by hand has its age beside it, and is not old while the PC answers).
+export function quefixState(q, { answers, off, gaps, now }) {
+  const age = scanAge(q, off, now);
+  const live = q.live && answers && (q.scannedAt == null || (age != null && age < liveLimit(gaps)));
+  const known = q.scannedAt == null || age != null;
+  const text = live ? (age == null ? "Live" : `Live · scanned ${agoText(age)}`) : age != null ? `Last reading ${agoText(age)}`
+    : known ? "Not live" : "Checking…";
+  return { live, old: known && !live && (q.live || !answers), text };
+}
+
+// What a card and the list say of a reading, each { text, look, part }: near the front, the order, and
+// what isn't sure; part is where QueFix's page has it.
+export function quefixTags(q) {
+  const tags = [];
+  if (q.nearCount) tags.push({ text: `${q.nearCount} near front`, look: "near", part: "near-h" });
+  if (q.order === "out") tags.push({ text: `${q.outOfOrderCount || "Some"} out of order`, look: "warn", part: "out-h" });
+  if (q.order === "in") tags.push({ text: "All in order", look: "ok" });
+  if (!q.rows.length) tags.push({ text: q.windows ? "No number read" : "No queue window", look: "" });
+  if (q.unsure) tags.push({ text: `${q.unsure} not sure`, look: "", part: " unsure" });
+  return tags;
+}
+
+const windowsText = (n) => `${n} ${n === 1 ? "window" : "windows"}`;
+
+// "QueFix live · 24 windows".
+export const quefixLine = (q, live) => `QueFix${live ? " live" : ""} · ${windowsText(q.windows)}`;
+
+// "24 windows on 3 desktops · 4 without a number".
+export function quefixSum(q) {
+  const on = q.desktops ? ` on ${q.desktops} ${q.desktops === 1 ? "desktop" : "desktops"}` : "";
+  return `${windowsText(q.windows)}${on}${q.numberless ? ` · ${q.numberless} without a number` : ""}`;
+}
+
+// How the list is sorted, as TabGod's page has it: bars and numbers can stand in one list.
+export function quefixSort(q) {
+  const bars = q.rows.filter((r) => r.bar || /%$/.test(r.position)).length;
+  return bars && bars === q.rows.length ? "Fullest first" : bars ? "Closest first" : "Shortest first";
+}
+
+// A profile as TabGod's page names it: a bare number is a profile's, never a place in a queue.
+export const profileWord = (name) => (/^\d+(?: · link \d+)?$/.test(name) ? `Profile ${name}` : name);
 
 // The profile number in a QueFix name: "Milo (10)" -> "10", "10" -> "10"; "" when there isn't one.
 export function profileNumber(name) {
@@ -185,20 +278,22 @@ export function profileNumber(name) {
   return m ? m[1] : "";
 }
 
-// Whether a QueFix row is in one of the out-of-order pairs (matched by profile number or by name).
-export function outOfOrderRow(q, row) {
-  const n = profileNumber(row.name);
-  return q.outOfOrder.some((p) => [p.first, p.then].some((x) => x === row.name || (n && (x === n || profileNumber(x) === n))));
+// The row a name in an out-of-order pair is about: the one of that name, else the one of that profile number ("7" for
+// "Ava (7)"). None when several rows have it: which one is meant isn't known.
+function pairRow(rows, name) {
+  const same = rows.filter((r) => r.name === name), n = profileNumber(name);
+  const found = same.length || !n ? same : rows.filter((r) => profileNumber(r.name) === n);
+  return found.length === 1 ? found[0] : null;
 }
 
-// "7 should be before 3".
-export function pairText(p) {
-  return `${p.first} should be before ${p.then}`;
-}
+export const outOfOrderRows = (q) => new Set(q.outOfOrder.flatMap((p) => [pairRow(q.rows, p.first), pairRow(q.rows, p.then)]).filter(Boolean));
 
-// "scanned 12 s ago", "scanned just now"; "" when the PC didn't say.
-export function scannedText(q, now) {
-  return q.scannedAt == null ? "" : `scanned ${agoText(now - q.scannedAt)}`;
+// "Profile 7 should come before Profile 3", as TabGod's page says it (its shared/quefix.ts, outOfOrderText).
+export const pairText = (p) => `${profileWord(p.first)} should come before ${profileWord(p.then)}`;
+
+// What to do about it, as TabGod's page says it: live scans never move a window, "Sort now" does.
+export function sortText(q, device) {
+  return q.live ? `Live doesn’t move windows: on ${device}, stop it, then press Sort now.` : `On ${device}, open QueFix in TabGod and press Sort now.`;
 }
 
 // Tasks in the order they are shown: needs you, running, with people left, then finished ones.
@@ -222,21 +317,48 @@ export function leftText(secs) {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
-export function clockText(ms, timeZone) {
-  const opts = { hour: "2-digit", minute: "2-digit", hour12: false };
-  if (timeZone) opts.timeZone = timeZone;
-  return new Intl.DateTimeFormat("en-GB", opts).format(new Date(ms));
+// A date or time in words. The formatters are slow to make (a third of a millisecond each on a PC, several on a phone) and
+// the list fills its times in every second, so each kind is kept, for a minute at most: one that is kept keeps the time
+// zone it was made in, and the phone may come into another.
+const formats = new Map();
+let formatsOf = 0; // the minute they were made in
+function dateText(ms, timeZone, opts) {
+  const minute = Math.floor(Date.now() / 60_000);
+  if (minute !== formatsOf) formats.clear();
+  formatsOf = minute;
+  const key = JSON.stringify([timeZone, opts]);
+  if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat("en-GB", { timeZone, ...opts }));
+  return formats.get(key).format(new Date(ms));
 }
+
+export function clockText(ms, timeZone) {
+  return dateText(ms, timeZone, { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+const CLOCKS_AGREE_S = 60;
 
 // Seconds left now. While a run is on, counted down from eta_at (or from eta_seconds at fetch time); otherwise the
 // PC's own figure, which doesn't move while nothing runs.
 export function secondsLeft(task, now, fetchedAt) {
   if (task.running) {
-    if (task.etaAt != null) return Math.max(0, Math.round((task.etaAt - now) / 1000));
-    if (task.etaSeconds != null) return Math.max(0, task.etaSeconds - Math.round((now - fetchedAt) / 1000));
+    const at = task.etaAt == null ? null : Math.max(0, Math.round((task.etaAt - now) / 1000));
+    const count = task.etaSeconds == null || !(fetchedAt > 0) ? null : Math.max(0, task.etaSeconds - Math.round((now - fetchedAt) / 1000));
+    // eta_at is the PC's clock and `now` this device's: when the two figures don't agree, one of the clocks is wrong,
+    // and eta_seconds needs neither.
+    if (at !== null && count !== null) return Math.abs((task.etaAt - fetchedAt) / 1000 - task.etaSeconds) > CLOCKS_AGREE_S ? count : at;
+    if (at !== null) return at;
+    if (count !== null) return count;
     return null;
   }
   return task.etaSeconds;
+}
+
+// When something is done: "06:02", with its day when that isn't today ("Sun 06:02"), with the date from a week away on.
+export function finishText(ms, now, timeZone) {
+  const say = (o, t) => dateText(t, timeZone, o);
+  const day = (t) => say({ year: "numeric", month: "numeric", day: "numeric" }, t);
+  if (day(ms) === day(now)) return clockText(ms, timeZone);
+  return `${say(ms - now < 6 * 24 * 3600_000 ? { weekday: "short" } : { day: "numeric", month: "short" }, ms)} ${clockText(ms, timeZone)}`;
 }
 
 // The task's time line: "about 52 min left · done by 00:41" while it runs, "about 1 h 10 min left" otherwise,
@@ -247,16 +369,19 @@ export function timeLine(task, now, fetchedAt, timeZone) {
   const secs = secondsLeft(task, now, fetchedAt);
   if (secs == null) return "";
   let s = `about ${leftText(secs)} left`;
-  if (task.running) s += ` · done by ${clockText(now + secs * 1000, timeZone)}`;
+  if (task.running) s += ` · done by ${finishText(now + secs * 1000, now, timeZone)}`;
   return s;
 }
 
-// The time part of an Active row: { left: "43 min" | "learning the form" | "", by: "done by 01:08" | "" }.
+// The time part of an Active row: { left: "43 min" | "learning the form" | "", by: "by 01:08" | "" }.
+const OLD_MS = 60_000;
 export function rowTime(task, now, fetchedAt, timeZone) {
+  if (task.left === 0) return { left: "", by: "" };
   if (task.learned === false) return { left: "learning the form", by: "" };
-  const secs = task.left === 0 ? null : secondsLeft(task, now, fetchedAt);
-  if (secs == null) return { left: "", by: "" };
-  return { left: leftText(secs), by: task.running ? `done by ${clockText(now + secs * 1000, timeZone)}` : "" };
+  const secs = secondsLeft(task, now, fetchedAt);
+  // Counted down to nothing on a PC's old word: when it is done isn't known, and "by now" would move on for ever.
+  if (secs == null || (secs === 0 && task.running && now - fetchedAt > OLD_MS)) return { left: "", by: "" };
+  return { left: leftText(secs), by: task.running ? `by ${finishText(now + secs * 1000, now, timeZone)}` : "" };
 }
 
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
@@ -314,16 +439,21 @@ export function buildGroups(entries, now, cleared = {}) {
       return { id: `${e.key}/${t.id}`, pcKey: e.key, app: e.app, device: e.device, task: t, secs, fetchedAt: e.fetchedAt,
         stale: state !== "ok", rank: t.needsYou ? 0 : secs != null ? 1 : 2 };
     });
+    // TabGod's live mode is a task of its own there ("quefix"): on a card it is the QueFix line, not a row beside it.
+    const isQf = (r) => e.app === "tabgod" && r.task.id === QUEFIX_TASK;
+    const qfTask = rows.find(isQf) || null;
+    if (qfTask) rows.splice(rows.indexOf(qfTask), 1);
     rows.sort((a, b) => a.rank - b.rank || (a.rank === 1 ? a.secs - b.secs : 0) || byName(a.task.name, b.task.name));
     const left = e.status ? e.status.tasks.reduce((n, t) => n + (t.left || 0), 0) : null;
-    g.apps.push({ key: e.key, app: e.app, state, rows, left, okAt: e.okAt || 0, fresh: e.fresh !== false,
+    g.apps.push({ key: e.key, app: e.app, state, rows, qfTask, left, okAt: e.okAt || 0, fresh: e.fresh !== false,
       quefix: (state !== "offline" && e.status && e.status.quefix) || null });
   }
   const out = [];
   for (const g of groups.values()) {
     g.apps.sort((a, b) => APP_ORDER(a.app) - APP_ORDER(b.app) || byName(a.key, b.key));
-    // A dropped app's rows are what it last said, not what it does now: they don't make the card need you or run.
-    const rows = g.apps.filter((a) => a.state !== "dropped").flatMap((a) => a.rows);
+    // What a dropped app, or one that no longer knows this device, last said is not what it does now: its rows don't
+    // make the card need you or run.
+    const rows = g.apps.filter((a) => a.state !== "dropped" && a.state !== "token").flatMap((a) => (a.qfTask ? [...a.rows, a.qfTask] : a.rows));
     g.needs = rows.filter((r) => r.task.needsYou).length;
     g.running = rows.filter((r) => r.task.running).length;
     const timed = rows.filter((r) => r.secs != null).map((r) => r.secs);
@@ -345,13 +475,15 @@ export function buildGroups(entries, now, cleared = {}) {
 export const GROUP_LABELS = { needs: "Needs you", dropped: "Stopped answering", running: "Running", offline: "Offline",
   token: "Not paired", error: "Error", connecting: "Checking…", idle: "Idle" };
 
-// The line for an app with nothing to show as a row (and for one that stopped answering mid-run).
-export function appNote(a, device, now) {
+// The line for an app with nothing to show as a row (and for one that stopped answering mid-run). `titled`: its PC's card
+// says "Stopped answering" already.
+export function appNote(a, device, now, titled = false) {
   const seen = a.okAt ? ` · last seen ${agoText(now - a.okAt)}` : "";
+  if (a.state === "dropped" && titled) return `Last seen ${agoText(now - a.okAt)}`;
   if (a.state === "dropped") return `Stopped answering mid-run${seen}`;
   if (a.state === "offline") return `Offline${seen}`;
   if (a.state === "error") {
-    return a.okAt ? `It answered with an error · last known ${agoText(now - a.okAt)}` : reachText(device, a.okAt, now);
+    return `It answered with an error${a.okAt ? ` · last known ${agoText(now - a.okAt)}` : ""}`;
   }
   if (a.state === "token") return "No longer paired with this device";
   if (a.state === "connecting" && !a.okAt) return "Checking…";
@@ -398,19 +530,19 @@ export function whatToDo(app, task, device) {
   if (app !== "smu") return `Open ${APP_NAMES[app] || "the app"} on ${on} to see what it needs.`;
   switch (kindOf(app, task)) {
     case "attention":
-      return `On ${on}, open SMU and press I'll do this step, then do the step yourself.`;
+      return `On ${on}, open Sign Me Up and press I'll do this step, then do the step yourself.`;
     case "question":
-      return `Answer SMU's question on ${on}.`;
+      return `Answer Sign Me Up's question on ${on}.`;
     case "email_check":
-      return `On ${on}, open SMU and say whether this is the form's email.`;
+      return `On ${on}, open Sign Me Up and say whether this is the form's email.`;
     case "watching":
-      return `On ${on}, fill the form yourself while SMU watches, then press Done.`;
+      return `On ${on}, fill the form yourself while Sign Me Up watches, then press Done.`;
     case "finish":
-      return `On ${on}, finish your own sign-up in the browser, then press I've finished in SMU.`;
+      return `On ${on}, finish your own sign-up in the browser, then press I've finished in Sign Me Up.`;
     case "iwm":
-      return `Fix it in It Wasn't Me on ${on}; SMU carries on when It Wasn't Me moves on.`;
+      return `Fix it in It Wasn't Me on ${on}; Sign Me Up carries on when It Wasn't Me moves on.`;
     default:
-      return `Open SMU on ${on} to see what it needs.`;
+      return `Open Sign Me Up on ${on} to see what it needs.`;
   }
 }
 
@@ -439,9 +571,9 @@ export function perPersonText(secs) {
 
 // "14:05" today, "31 Oct 14:05" on another day.
 export function whenText(ms, now, timeZone) {
-  const day = (t) => new Intl.DateTimeFormat("en-GB", { timeZone, year: "numeric", month: "numeric", day: "numeric" }).format(new Date(t));
+  const day = (t) => dateText(t, timeZone, { year: "numeric", month: "numeric", day: "numeric" });
   if (day(ms) === day(now)) return clockText(ms, timeZone);
-  const d = new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "short" }).format(new Date(ms));
+  const d = dateText(ms, timeZone, { day: "numeric", month: "short" });
   return `${d} ${clockText(ms, timeZone)}`;
 }
 
@@ -460,7 +592,10 @@ export function agoText(ms) {
   if (s < 60) return `${s} s ago`;
   const m = Math.round(s / 60);
   if (m < 60) return `${m} min ago`;
-  return `${Math.round(m / 60)} h ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(m / 1440);
+  return `${d} ${d === 1 ? "day" : "days"} ago`;
 }
 
 // Pairing codes as the PC makes them: Crockford base32, shown XXXX-XXXX. Typed codes forgive case, spaces, dashes
@@ -469,6 +604,15 @@ export function normalizeCode(text) {
   const s = String(text || "").toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
   if (!/^[0-9A-HJKMNP-TV-Z]{8}$/.test(s)) return "";
   return `${s.slice(0, 4)}-${s.slice(4)}`;
+}
+
+// The code box as it is typed: XXXX-XXXX in capitals, with the cursor kept after the same letter it was after.
+export function codeAsTyped(text, at) {
+  const clean = (s) => s.toUpperCase().replace(/[^0-9A-Z]/g, "");
+  const raw = clean(text).slice(0, 8);
+  const before = Math.min(clean(text.slice(0, at)).length, raw.length);
+  const value = raw.length > 4 ? `${raw.slice(0, 4)}-${raw.slice(4)}` : raw;
+  return { value, caret: before > 4 || (before === 4 && at === text.length && raw.length > 4) ? before + 1 : before };
 }
 
 // A typed PC address as an https base URL. "my-pc" alone uses the tailnet of a PC paired before ("tail1234.ts.net").

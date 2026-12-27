@@ -14,6 +14,15 @@ export function support({ ua = "", touchPoints = 0, standalone = false, hasPush 
   return ios ? "old" : "none";
 }
 
+// What `job` gives, or an error with `stuck` when the browser doesn't answer in time: an iPhone's alert service can hang,
+// and everything that keeps alerts on waits for it.
+export const BROWSER_MS = 8000;
+export function within(job, ms = BROWSER_MS) {
+  let timer;
+  const late = new Promise((_, no) => (timer = setTimeout(() => no(Object.assign(new Error("no answer"), { stuck: true })), ms)));
+  return Promise.race([job, late]).finally(() => clearTimeout(timer));
+}
+
 function bytes(key) {
   try {
     return b64urlToBytes(key);
@@ -81,8 +90,9 @@ export function startInTap({ N, reg, key }) {
   let subscribed = Promise.resolve(null);
   if (reg && key && N && N.permission !== "denied") {
     try {
-      subscribed = Promise.resolve(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(key) }))
-        .catch(() => null);
+      // (the browser asks for permission here too: only the time after the person's answer is limited)
+      const job = Promise.resolve(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(key) }));
+      subscribed = Promise.race([job, asked.then(() => within(job))]).catch(() => null);
     } catch {
       subscribed = Promise.resolve(null);
     }
@@ -100,22 +110,26 @@ export function subFits(sub, key, madeWith = "") {
 
 // The subscription for `key`: the current one when it fits, else a new one (an old one made with another key is
 // dropped first: one registration holds one subscription, bound to one key). Throws when subscribe() fails.
-export async function ensureSubscription(reg, key, madeWith = "") {
+// `renew`: the push service no longer takes the address, so the subscription is made anew even when its key fits.
+// Throws an error with `stuck` when the browser doesn't answer.
+export async function ensureSubscription(reg, key, madeWith = "", renew = false) {
   let sub = null;
   try {
-    sub = await reg.pushManager.getSubscription();
-  } catch {
+    sub = await within(reg.pushManager.getSubscription());
+  } catch (e) {
+    if (e && e.stuck) throw e;
     sub = null;
   }
-  if (sub && subFits(sub, key, madeWith)) return { sub, fresh: false };
+  if (sub && !renew && subFits(sub, key, madeWith)) return { sub, fresh: false };
   if (sub) {
     try {
-      await sub.unsubscribe();
-    } catch {
+      await within(sub.unsubscribe());
+    } catch (e) {
+      if (e && e.stuck) throw e;
       // subscribe() below replaces it or says why not
     }
   }
-  sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(key) });
+  sub = await within(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(key) }));
   return { sub, fresh: true };
 }
 
@@ -180,24 +194,51 @@ export async function forgotten(pcs, endpoint, devices) {
 // Keeps alerts on without asking: with permission granted, makes sure the subscription is there and fits the key,
 // and every PC has it (with `devices`, also those that dropped it: see forgotten). Nothing here subscribes unless
 // permission is already granted. With permission denied, PCs that had it are told to stop. Otherwise nothing is done.
-// { sub, key, patches, failed, rekeyed, error }: error is "subscribe" when the browser refused a new subscription;
-// key is the alert key used. `subKey`: the key this device last subscribed with (1.3: when the PCs' shared key moves,
+// { sub, key, patches, failed, rekeyed, error }: error is "subscribe" when the browser refused a new subscription,
+// "stuck" when it didn't answer; key is the alert key used. `subKey`: the key this device last subscribed with (1.3: when the PCs' shared key moves,
 // a browser that doesn't say which key its subscription has is subscribed again with the new one all the same).
-export async function keepAlertsOn({ permission, reg, pcs, setMe, devices = null, subKey = "" }) {
+// `resent`: { endpoint, pcs } as the last call returned it: the PCs given this address again after they had dropped it.
+// One that has dropped it once more was told by its push service that nobody is there: the browser holds on to a dead
+// address, and a new one is made (`renew` does that at once, and tells every PC). At most one a day (resent.renewedAt):
+// an app that says "no push" whatever it is given must not cost the other PCs their address again and again.
+// `now`: with it, each check also gives the address again to a PC that was last told more than a day ago (toldAt). A PC
+// can hold an older address than it says (a list put back from a copy), and the push service may take that one without
+// a word although nothing arrives. Being told twice does no harm, so one that doesn't answer then isn't in `failed`.
+export const DAY_MS = 24 * 3600 * 1000;
+export async function keepAlertsOn({ permission, reg, pcs, setMe, devices = null, subKey = "", resent = null, renew = false, now = 0 }) {
   const key = alertKey(pcs);
   const none = { sub: null, key, patches: [], failed: [], rekeyed: [], error: "" };
   if (!reg || !key) return none;
   if (permission === "denied") return { ...none, ...(await syncPcs(pcs, null, key, setMe)) };
   if (permission !== "granted") return none;
+  const failedBy = (e) => ({ ...none, error: e && e.stuck ? "stuck" : "subscribe" });
+  const thisDay = (t) => !!now && now >= t && now - t < DAY_MS;
   let sub;
   try {
-    ({ sub } = await ensureSubscription(reg, key, subKey));
-  } catch {
-    return { ...none, error: "subscribe" };
+    ({ sub } = await ensureSubscription(reg, key, subKey, renew));
+  } catch (e) {
+    return failedBy(e);
   }
-  const lost = await forgotten(pcs, sub.endpoint, devices);
-  const known = lost.length ? pcs.map((p) => (lost.includes(p.key) ? { ...p, pushEndpoint: "" } : p)) : pcs;
-  return { sub, key, ...(await syncPcs(known, sub, key, setMe)), error: "" };
+  let lost = await forgotten(pcs, sub.endpoint, devices);
+  let again = resent && resent.endpoint === sub.endpoint && Array.isArray(resent.pcs) ? resent.pcs : [];
+  let renewedAt = (resent && resent.renewedAt) || 0;
+  if (lost.some((k) => again.includes(k)) && !thisDay(renewedAt)) {
+    try {
+      ({ sub } = await ensureSubscription(reg, key, subKey, true));
+    } catch (e) {
+      return failedBy(e);
+    }
+    lost = again = [];
+    renewedAt = now;
+  }
+  const ours = (p) => !!p.vapid && keysEqual(p.vapid, key);
+  const due = now && devices && !renew ? pcs.filter((p) => ours(p) && p.pushEndpoint === sub.endpoint && !lost.includes(p.key) && !thisDay(p.toldAt || 0)).map((p) => p.key) : [];
+  const known = pcs.map((p) => ((renew && ours(p)) || lost.includes(p.key) || due.includes(p.key) ? { ...p, pushEndpoint: "" } : p));
+  const r = await syncPcs(known, sub, key, setMe);
+  return { sub, key, ...r, error: "",
+    patches: now ? r.patches.map(([k, patch]) => [k, patch.pushEndpoint ? { ...patch, toldAt: now } : patch]) : r.patches,
+    failed: r.failed.filter(([k]) => !due.includes(k)),
+    resent: { endpoint: sub.endpoint, pcs: [...new Set([...again, ...lost])], ...(renewedAt ? { renewedAt } : {}) } };
 }
 
 // (1.3) Alerts were on, the alert key has moved since (the owner's PCs agreed on one key, PROTOCOL.md 1.3), and the
@@ -209,12 +250,15 @@ export function needsTurningOnAgain({ st, subKey, pcs }) {
   return !!key && !keysEqual(subKey, key);
 }
 
-// What the alerts card says: "on" | "off" | "blocked" | "install" | "old" | "none" | "nopc" | "nokey".
-export function alertsState({ supported, permission, sub, pcs }) {
+// What the alerts card says: "on" | "off" | "blocked" | "install" | "old" | "none" | "nopc" | "nokey" | "stuck" |
+// "checking". `known`: the browser has said whether this device has an address; until then nothing is offered.
+export function alertsState({ supported, permission, sub, pcs, stuck = false, known = true }) {
   if (supported !== "ok") return supported;
   if (!pcs.length) return "nopc";
   if (!alertKey(pcs)) return "nokey";
   if (permission === "denied") return "blocked";
+  if (permission === "granted" && stuck) return "stuck"; // the browser doesn't say whether they are on
   if (permission === "granted" && sub) return "on";
+  if (permission === "granted" && !known) return "checking";
   return "off";
 }

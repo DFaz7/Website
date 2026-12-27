@@ -7,8 +7,9 @@ export const RETRY_MS = 10 * 60 * 1000; // a rotate that got no answer is tried 
 // Whether to ask for a new token now: due, no rotation still waiting to be confirmed, and not tried just now.
 export function shouldRotate(pc, now) {
   if (pc.oldToken) return false;
-  if (pc.rotateTriedAt && now - pc.rotateTriedAt < RETRY_MS) return false;
-  return !pc.rotatedAt || now - pc.rotatedAt > ROTATE_MS;
+  // (a time still to come was kept while this device's clock was wrong)
+  if (pc.rotateTriedAt && now >= pc.rotateTriedAt && now - pc.rotateTriedAt < RETRY_MS) return false;
+  return !pc.rotatedAt || pc.rotatedAt > now + RETRY_MS || now - pc.rotatedAt > ROTATE_MS;
 }
 
 // The store patch for a rotate answer: the new token is used from now on, the old one kept as `oldToken` until a call
