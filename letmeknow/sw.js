@@ -1,6 +1,6 @@
 // Let Me Know service worker: the app shell offline, updates, and alerts.
 // VERSION must match app.js; a change here is what makes phones pick up a new version.
-const VERSION = "2.8.1";
+const VERSION = "2.9.0";
 const CACHE = `lmk-${VERSION}`;
 const LOCAL = ["localhost", "127.0.0.1"].includes(self.location.hostname);
 const SHELL = [
@@ -16,6 +16,7 @@ const SHELL = [
   "lib/network.mjs",
   "lib/patch.mjs",
   "lib/push.mjs",
+  "lib/report.mjs",
   "lib/scan.mjs",
   "lib/setup.mjs",
   "lib/status.mjs",
@@ -33,25 +34,26 @@ const SHELL = [
 const LAZY = ["vendor/jsqr.js"];
 // The fingerprint of each of them in this version, written by dev/stamp.mjs.
 const SUMS = {
-  "./": "91182b9e7d505bdd",
-  "index.html": "91182b9e7d505bdd",
-  "app.css": "d1f2299108bdae92",
-  "app.js": "d25f10d730a9a46f",
+  "./": "22ed1b500a0b609a",
+  "index.html": "22ed1b500a0b609a",
+  "app.css": "f6724270fb500cd2",
+  "app.js": "6a2cafbcba42c7aa",
   "theme.js": "e89ca3abdea88f10",
   "lib/alerts.mjs": "eda9b3a3c26b4e57",
-  "lib/answer.mjs": "2d431344a2b41f5f",
+  "lib/answer.mjs": "c6fa721c121b5022",
   "lib/api.mjs": "8e57a3abfcfe2766",
-  "lib/nav.mjs": "eb70424320c534ce",
-  "lib/network.mjs": "f8969c536e9b82d5",
+  "lib/nav.mjs": "08ea8f8dbcfe24d0",
+  "lib/network.mjs": "75f3d3f3ea5f2d6f",
   "lib/patch.mjs": "5fbb25565ecd208e",
-  "lib/push.mjs": "2907777cd5b5298f",
+  "lib/push.mjs": "70a94b8088c88727",
+  "lib/report.mjs": "1e2ba2c99c521eef",
   "lib/scan.mjs": "b7a538cf308586d3",
-  "lib/setup.mjs": "4543e5e9b9d49cc3",
-  "lib/status.mjs": "1fe144c3fc7f679f",
-  "lib/store.mjs": "85e658c3f910d3c9",
+  "lib/setup.mjs": "7e71b086d029d5b7",
+  "lib/status.mjs": "fdea8daeb1e67604",
+  "lib/store.mjs": "08cdaab14b98503d",
   "lib/tokens.mjs": "30585beb93bfd5fd",
   "lib/updating.mjs": "4249400da19a4ba1",
-  "lib/whatsnew.mjs": "cc03ddcaa433c336",
+  "lib/whatsnew.mjs": "0294ba0d8b03358e",
   "manifest.webmanifest": "f36d04adf78d4b3e",
   "icons/icon.svg": "e91bade13658f218",
   "icons/icon-192.png": "0916829e8afe6f7a",
@@ -156,12 +158,23 @@ function readPush(event) {
 
 const APP = { smu: "Sign Me Up", tabgod: "TabGod", anyphone: "AnyPhone" };
 // A needs_you the PC can take an answer to shows these as the alert's buttons (where the browser shows buttons:
-// not on iPhone or iPad, where the app's own page for that alert has them). The same words as lib/answer.mjs.
-const ANSWER_LABELS = { skip: "Skip this person", do_it: "I'll do it", retry: "Retry" };
+// not on iPhone or iPad, where the app's own page for that alert has them). The same words as lib/answer.mjs: what is
+// skipped goes by what Sign Me Up waits for, which ends the alert's body ("<task>: <reason>").
+const ANSWER_LABELS = { skip: "Skip", do_it: "I'll do it", retry: "Retry" };
+const LABELS_BY_REASON = {
+  "needs attention": { skip: "Skip this person" },
+  "a question": { skip: "Skip this question" },
+  "is this the form's email?": { do_it: "Yes, carry on", skip: "No, not this one" },
+};
+function answerLabels(app, body) {
+  const s = String(body || "").toLowerCase();
+  const hit = app === "smu" && Object.entries(LABELS_BY_REASON).find(([reason]) => s === reason || s.endsWith(`: ${reason}`));
+  return { ...ANSWER_LABELS, ...(hit ? hit[1] : {}) };
+}
 // A notification shows two buttons at most on Android: in the order of the app's own pages (lib/answer.mjs ORDER), so that it
 // is the step that can't be undone that is left to the alert's page.
 const ANSWER_ORDER = ["do_it", "retry", "skip"];
-const answerActions = (answers) => ANSWER_ORDER.filter((a) => answers.includes(a)).map((a) => ({ action: a, title: ANSWER_LABELS[a] }));
+const answerActions = (answers, app, body) => ANSWER_ORDER.filter((a) => answers.includes(a)).map((a) => ({ action: a, title: answerLabels(app, body)[a] }));
 
 // The same second guard as the app's own (lib/status.mjs scrub): email and IP addresses never reach the screen.
 function scrub(s) {
@@ -246,7 +259,7 @@ function notice(p) {
   if (Number.isFinite(at)) options.timestamp = options.data.at = at;
   const answers = Array.isArray(p.answers) ? [...new Set(p.answers)].filter((a) => ANSWER_LABELS[a]) : [];
   if (p.kind === "needs_you" && task && typeof p.question === "string" && /^q_[0-9A-Za-z_-]{4,40}$/.test(p.question) && answers.length) {
-    options.actions = answerActions(answers); // the browser shows as many as it can
+    options.actions = answerActions(answers, app, options.body); // the browser shows as many as it can
     options.data.question = p.question;
     options.data.answers = answers;
   }
@@ -414,7 +427,7 @@ async function showAlert(n, known) {
     else {
       const again = { body: other.body, tag, icon: n.options.icon, badge: n.options.badge, data: other.data, ...quiet };
       if (other.data.at) again.timestamp = other.data.at;
-      if (other.data.answers) again.actions = answerActions(other.data.answers);
+      if (other.data.answers) again.actions = answerActions(other.data.answers, other.data.app, other.body);
       await show(other.title, again);
     }
     return false;

@@ -222,6 +222,10 @@ svg { display: block; }
 .app-why .why-more { font-size: var(--t13); color: var(--accent); }
 .app-why[open] .why-more { display: none; }
 .app-why .app-hint { margin: var(--s4) 0 0; }
+.key-why[open] .why-more { display: inline; } /* (nothing else stands on its line) */
+#push-why { margin: 0 var(--s4); }
+.app-why .btn { margin-top: var(--s8); }
+.app-line:has(.app-why[open]) { align-items: flex-start; } /* the app's badge stays beside the first line */
 /* A PC that stopped answering mid-run: amber, with a cross to clear it */
 .pc-dropped .pc-icon { background: var(--amber-soft); color: var(--amber); }
 .clear-x { flex: none; margin: calc(-1 * var(--s8)) calc(-1 * var(--s8)) calc(-1 * var(--s8)) calc(-1 * var(--s8)); color: var(--muted); }
@@ -229,6 +233,7 @@ svg { display: block; }
 .drops { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s8) var(--s12); margin: 0 0 var(--gap); padding: var(--s8) var(--s8) var(--s8) var(--s16); border-radius: var(--r12); background: var(--amber-soft); color: var(--amber); font-weight: 500; line-height: 1.4; }
 .drops[hidden] { display: none; }
 .drops > span { flex: 1 1 144px; min-width: 0; } /* the words wrap beside the button, as in the line above */
+.drops .btn.ghost { background: var(--card); } /* (its words don't read on amber) */
 
 /* A task on a PC: name and time left, progress, counts and finish time, and what it needs */
 .task {
@@ -241,7 +246,8 @@ svg { display: block; }
 .task.stale .needs { background: var(--tile); }
 .task.stale .needs-text b, .task.stale .needs-text span { color: var(--muted); }
 .task.stale .needs::before { background: var(--track); color: var(--muted); }
-.task.stale .bar-track, .quefix-row.stale .qf-mark { opacity: .6; }
+.task.stale .bar-track { opacity: .6; }
+.quefix-row.stale .qf-mark { background: var(--track); color: var(--muted); }
 .task-top { display: flex; align-items: center; gap: var(--s8); min-width: 0; }
 /* A name of 80 letters fits in full, even on the narrowest phone */
 .task-name {
@@ -294,6 +300,7 @@ svg { display: block; }
 .qf-text { flex: 1; min-width: 0; display: grid; gap: var(--s4); }
 .qf-line { font-size: var(--t15); font-weight: 600; overflow-wrap: anywhere; }
 .qf-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4) var(--s8); }
+.quefix-row .pill:not(.near, .warn, .ok) { background: var(--track); } /* (--tile is almost the row's own colour) */
 .qf-ago { font-size: var(--t13); color: var(--muted); font-variant-numeric: tabular-nums; margin-left: var(--s2); }
 .qf-ago:empty { display: none; }
 .quefix-row.needs-row { box-shadow: inset 0 0 0 1px var(--red-line); }
@@ -390,14 +397,23 @@ svg { display: block; }
 .inline-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Empty state */
-.empty { text-align: center; padding: var(--s24) var(--pad) var(--pad); display: grid; justify-items: center; gap: var(--s12); }
+.empty { text-align: center; padding: var(--s24) var(--pad) var(--pad); display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: var(--s12); }
+.empty-head { display: grid; justify-items: center; gap: var(--s12); }
 .empty img { border-radius: var(--r16); }
 .empty h2 { margin: var(--s4) 0 0; font-size: var(--t24); letter-spacing: -.01em; }
 .empty > p { margin: 0; color: var(--muted); max-width: 340px; line-height: 1.45; }
 .empty .steps { text-align: left; width: 100%; max-width: 460px; padding: var(--s12); border-radius: var(--r12); background: var(--card-2); }
 .empty .btn.big { margin-top: var(--s4); max-width: 460px; }
+/* On a phone the icon stands beside the title, so that all of it, down to Setup help, is in sight on a 393 by 852 screen */
+@media (max-width: 699px) {
+  .empty { padding-top: var(--s16); gap: var(--s8); }
+  .empty-head { display: flex; align-items: center; }
+  .empty img { width: 40px; height: 40px; border-radius: var(--r12); }
+  .empty h2 { margin: 0; }
+}
 /* The first-run card: Tailscale on both, the same account, then pair; the help page */
-.setup-steps li .btn { display: flex; width: max-content; max-width: 100%; margin-top: var(--s8); text-align: center; }
+.setup-steps { grid-template-columns: minmax(0, 1fr); } /* (a long button never makes the card wider than the screen) */
+.setup-steps li .btn { display: flex; width: max-content; max-width: 100%; white-space: normal; margin-top: var(--s8); text-align: center; }
 .setup-steps a:not(.btn) { color: var(--accent); }
 .setup-help {
   display: grid; place-items: center; min-height: 44px; padding: var(--s8) var(--s12); color: var(--accent);
@@ -448,7 +464,7 @@ svg { display: block; }
 /* What belongs together on a page: under each other on a phone, side by side on a wide screen (at the end of this file) */
 .part { display: grid; gap: var(--gap); align-content: start; min-width: 0; }
 .group { margin: var(--s12) var(--s4) calc(-1 * var(--s4)); font-size: var(--t13); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-.sheet-body > .group:first-child, .part:first-child > .group:first-child { margin-top: var(--s4); }
+.sheet-body > .group:first-child, .step > .group:first-child, .part:first-child > .group:first-child { margin-top: var(--s4); }
 .foot { margin: calc(-1 * var(--s4)) var(--s4) 0; font-size: var(--t13); color: var(--muted); line-height: 1.4; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s12); min-height: 56px; padding: var(--s8) var(--pad); }
 .row + .row { border-top: 1px solid var(--line); }
@@ -473,19 +489,28 @@ svg { display: block; }
 .devs .row { padding: var(--s8) 0; min-height: 48px; justify-content: flex-start; gap: var(--s8); }
 .devs .row > span:not(.pc-icon) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .devs .muted { padding: var(--s12) 0 var(--s4); }
+.devs-end { margin-top: var(--s8); padding: var(--s8) 0; border-top: 1px solid var(--line); } /* (about the app, not about the last device) */
 
 .seg { display: inline-flex; padding: var(--s2); border-radius: var(--r12); background: var(--tile); gap: var(--s2); }
 .seg button { border: 0; background: transparent; min-height: 44px; min-width: 64px; padding: 0 var(--s12); border-radius: var(--r8); font-size: var(--t15); font-weight: 600; color: var(--muted); }
 .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); box-shadow: var(--knob); }
+[data-theme="dark"] .seg button[aria-pressed="true"] { background: var(--faded); } /* (--card is darker than the track there) */
 
 .form { padding: var(--pad); display: grid; gap: var(--s8); }
 .form label { font-size: var(--t15); font-weight: 600; color: var(--muted); margin-top: var(--s8); }
+.form textarea {
+  display: block; width: 100%; min-height: 120px; padding: var(--s12); border: 1px solid var(--line); border-radius: var(--r12); resize: vertical;
+  background: var(--bg); font: inherit; font-size: var(--t17); color: var(--text);
+}
+.form textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+/* The report as it goes: all of it, lines kept, and it can be selected. A long one scrolls in its card, so the ways to send it stay near */
+.report-text { max-height: 50vh; max-height: 50dvh; border-radius: var(--r16); margin: 0; padding: var(--pad); font-size: var(--t15); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .form input {
   width: 100%; min-height: 50px; padding: 0 var(--s12); border: 1px solid var(--line); border-radius: var(--r12);
   background: var(--bg); font-size: var(--t17); color: var(--text);
 }
 .form input.code-input { font-variant-numeric: tabular-nums; letter-spacing: .12em; text-transform: uppercase; }
-.form input::placeholder { color: var(--muted); opacity: 1; letter-spacing: normal; }
+.form input::placeholder { color: var(--muted); opacity: 1; letter-spacing: normal; text-transform: none; }
 .form input[aria-invalid="true"] { border-color: var(--red); }
 .form input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
 .form .btn { margin-top: var(--s8); }
@@ -515,7 +540,8 @@ svg { display: block; }
 }
 .scan-box video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .scan-frame {
-  position: absolute; inset: 12% 18% 30%; border-radius: var(--r16); /* room under it for the note, even on the narrowest phone */ box-shadow: 0 0 0 999px var(--camera-dim);
+  /* square, as a QR code is, also in the wide box of a phone held sideways; room under it for the note, even on the narrowest phone */
+  position: absolute; top: 12%; left: 50%; height: 58%; aspect-ratio: 1 / 1; transform: translateX(-50%); border-radius: var(--r16); box-shadow: 0 0 0 999px var(--camera-dim);
   border: 3px solid var(--camera-line);
 }
 .scan-note {
@@ -549,7 +575,7 @@ svg { display: block; }
 .todo p + p { margin-top: var(--s8); }
 .todo .answer-or { margin-top: var(--s12); font-size: var(--t15); font-weight: 600; color: var(--muted); }
 .answers { display: grid; grid-template-columns: 1fr; gap: var(--s8); margin-top: var(--s8); }
-@media (min-width: 600px) { .answers { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } }
+@media (min-width: 600px) { .answers { display: flex; flex-wrap: wrap; } .answers .btn { flex: 1 1 172px; } } /* (one that wraps fills its row) */
 .answers .btn { padding: 0 var(--s16); }
 .todo p.answer-result { margin-top: var(--s12); padding: var(--s8) var(--s12); border-radius: var(--r12); font-size: var(--t15); font-weight: 600; line-height: 1.4; }
 .todo p.answer-result.sending { background: var(--tile); color: var(--muted); }
@@ -598,7 +624,7 @@ svg { display: block; }
 .dlg-text { margin: 0; font-size: var(--t15); line-height: 1.45; overflow-wrap: anywhere; }
 /* Only the text scrolls: the button stays in sight on a phone held sideways */
 /* A shade at the bottom edge while there is more to read: it lies still, and the end of the text covers it */
-.dlg-scroll {
+.report-text, .dlg-scroll {
   overflow: auto; overscroll-behavior: contain; min-height: 64px;
   background: linear-gradient(var(--card), var(--card)) bottom / 100% var(--s24) no-repeat local, linear-gradient(to top, var(--line), transparent) bottom / 100% var(--s24) no-repeat;
 }
@@ -630,7 +656,12 @@ body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-botto
   .pc-name { font-size: var(--t17); }
   .pc-row .row-actions { gap: var(--s4); }
   .pc-row .row-actions .btn { padding: 0 var(--s8); font-size: var(--t13); }
+  /* the line under QueFix's title stays one line as its seconds change: the list under it never moves */
+  .qf-page > .bar { grid-template-columns: 60px 1fr 60px; }
+  .bar-sub.live { white-space: nowrap; }
 }
+/* "8 PCs · updated just now" is one line beside the three buttons from here up; narrower: "8 PCs · just now" */
+@media (max-width: 374px) { .summary-word { display: none; } }
 
 /* iPad (portrait too) and wider: PC cards in two columns, each column packed from the top (app.js puts each card in
    the shorter one), so a tall card never leaves a hole beside it */
@@ -719,6 +750,7 @@ body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-botto
   .qf-jump:hover .pill { background-image: linear-gradient(var(--hover), var(--hover)); }
   .link:hover, .setup-help:hover, .app-why summary:hover, .seg button:hover { background-color: var(--hover); }
   .seg button[aria-pressed="true"]:hover { background-color: var(--card); }
+  [data-theme="dark"] .seg button[aria-pressed="true"]:hover { background-color: var(--faded); }
 }
 
 /* "Reduce motion" on this device: nothing slides, spins, pulses or shrinks */

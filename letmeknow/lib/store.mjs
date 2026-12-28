@@ -1,11 +1,12 @@
 // What this device remembers, in localStorage on the site's origin (an installed Home Screen app has its own copy).
 // { v: 1, deviceName, theme: "dark" | "light", pcs: [{ key, app, url, pc, name, token, deviceId, vapid, pushEndpoint,
-//   pairedAt, rotatedAt, oldToken, rotateTriedAt, via, phoneSent,
+//   pairedAt, rotatedAt, oldToken, rotateTriedAt, via, phoneSent, mine,
 //   nameOwed }], phoneId, hidden: ["<app>|<url>"],
 //   ownSkip: { "<app>|<url>": until }, hiddenTold, subKey, resent, gone, by }  (oldToken: kept until the new token has worked, lib/tokens.mjs;
 //   nameOwed: this PC hasn't been told this device's new name yet; phoneId, hidden, hiddenTold, ownSkip, via, phoneSent:
 //   lib/network.mjs; subKey: the alert key the push
 //   subscription was made with; resent: the push address given again to PCs that had dropped it, lib/push.mjs;
+//   mine: whether that PC counts this device as its owner's, absent until it has said, lib/network.mjs, push.alertKey;
 //   refused, back, noAt, toldAt: lib/network.mjs, lib/push.mjs; wasBlocked, lost, repaired: app.js, Alerts;
 //   gone, by: two windows, below). Kept apart: the last answers (lmk.v1.last) and the cleared warnings
 //   (lmk.v1.cleared).

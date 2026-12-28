@@ -137,6 +137,7 @@ const REFUSED = ["own", "full", "slow"];
 //   refused: what the last sync returned as `missed`, for the addresses that aren't tried this time.
 // { patches: [[key, patch]], skip, added: [{ app, url, host, name }], repaired: [the same],
 //   soon: an app may still take this device back (`back`): sync again after BACK_SKIP_MS;
+//   owned: [[key, true | false]], the PCs that count this device as their owner's, or don't, where that is new (push.alertKey);
 //   items: every app listed, missed: [{ app, url, host, why: "own" | "full" | "hidden" }], lists: "ok" | "old" | "own" | "" (no list came: why) }.
 export async function syncNetwork({ pcs, hidden = [], skip = {}, refused = [], now = Date.now(), network, setPhone, pairOwn, stored,
   current = null, max = MAX_ADDS }) {
@@ -150,11 +151,13 @@ export async function syncNetwork({ pcs, hidden = [], skip = {}, refused = [], n
       // tried again at the next sync
     }
   };
-  const again = [], said = new Set();
+  const again = [], said = new Set(), owned = [];
+  const whose = (pc, mine) => pc.mine !== mine && owned.push([pc.key, mine]);
   const lists = await Promise.all(pcs.map(async (pc) => {
     try {
       const raw = await network(pc);
       said.add("ok");
+      whose(pc, true);
       await sendPhone(pc);
       return parseNetwork(raw, pc.url);
     } catch (e) {
@@ -162,6 +165,7 @@ export async function syncNetwork({ pcs, hidden = [], skip = {}, refused = [], n
       if (kind === "http" && e.status === 404) said.add("old"); // before 1.3; asked again each time, it may be updated
       else if (kind === "own") {
         said.add("own");
+        whose(pc, false);
         await sendPhone(pc); // speaks 1.3, but doesn't count this request as the owner's
       } else if (kind === "token" && mayRepair(pc, now)) again.push({ app: pc.app, url: pc.url, host: pc.name || pc.url, was: pc });
       return []; // "offline", anything else: skipped this time
@@ -204,7 +208,7 @@ export async function syncNetwork({ pcs, hidden = [], skip = {}, refused = [], n
       if (!was && e.kind !== "slow") missed.push({ ...it, why: e.kind }); // (a refused entry already shows Pair again)
     }
   }
-  return { patches, skip: next, soon, added, repaired, items, missed, lists: ["ok", "own", "old"].find((x) => said.has(x)) || "" };
+  return { patches, owned, skip: next, soon, added, repaired, items, missed, lists: ["ok", "own", "old"].find((x) => said.has(x)) || "" };
 }
 
 // Which of the owner's apps are not on this device, why, and what to do: one plain line each, [] when none is missing.

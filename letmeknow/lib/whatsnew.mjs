@@ -41,6 +41,22 @@ export const WHATS_NEW = {
       "An alert that came while the app was in the background is there when you come back.",
     ],
   },
+  "2.9.0": {
+    new: [
+      "“Report a problem” in Settings, About. It says in plain words what is wrong and what to try. You see the whole text before you send it. It also works with every PC off.",
+      "After your first PC, you can send a test alert at once to see that alerts arrive.",
+    ],
+    better: [
+      "Alerts from your own PCs always come first. A friend’s PCs on the same phone can no longer take their place.",
+      "“Is this the form’s email?” now has a plain yes and no to answer with.",
+      "Where a PC can’t send alerts here, “Why?” says the reason and what to do. In Paired PCs each app has one button, Manage.",
+      "On Android, “Alerts are blocked” now also names the switch in the phone’s own settings.",
+    ],
+    fixed: [
+      "While this device is offline, your PCs are no longer said to have stopped answering.",
+      "An alert offers “Open this task” only while the task is still there. After that, the button names the PC.",
+    ],
+  },
 };
 
 const num = (v) => String(v).split(".").map((n) => parseInt(n, 10) || 0);

@@ -4,21 +4,22 @@ import * as api from "./lib/api.mjs";
 import * as nav from "./lib/nav.mjs";
 import * as network from "./lib/network.mjs";
 import * as push from "./lib/push.mjs";
+import * as report from "./lib/report.mjs";
 import * as setup from "./lib/setup.mjs";
 import * as store from "./lib/store.mjs";
 import * as tokens from "./lib/tokens.mjs";
 import * as updatingCard from "./lib/updating.mjs";
 import * as whatsNew from "./lib/whatsnew.mjs";
-import { LABELS, answerFromParams, answerView, resultOf } from "./lib/answer.mjs";
+import { LABELS, answerFromParams, answerView, questionKind, resultOf } from "./lib/answer.mjs";
 import { patchChildren, patchInto, patchKeyed } from "./lib/patch.mjs";
 import { startScan } from "./lib/scan.mjs";
 import {
-  APP_NAMES, GROUP_LABELS, QUEFIX_TASK, agoText, appFromUrl, appNote, buildGroups, clockOff, codeAsTyped, endedSince, guessDeviceName, keepCleared, needsYouCount,
+  APP_NAMES, GROUP_LABELS, QUEFIX_TASK, agoText, appFromUrl, appNote, buildGroups, clockOff, codeAsTyped, endedSince, guessDeviceName, keepCleared, kindInAlert, needsYouCount,
   normalizeAddress, normalizeCode, normalizeStatus, outOfOrderRows, pairText, parsePairing, perPersonText, profileWord, quefixLine, quefixSort, quefixState, quefixWaits,
   quefixSum, quefixTags, reachText, rowTime, scanGaps, sortText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.8.1";
+export const VERSION = "2.9.0";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -61,7 +62,7 @@ const supported = push.support({
 });
 let alertsNow = "nopc"; // push.alertsState
 let alertsKnown = false; // the browser has said whether this device has a push address
-let alertError = ""; // "subscribe" when the browser refused
+let alertError = ""; // "subscribe" when the browser refused, "network" without internet
 let keysMoved = false; // a PC's /v1/status named another alert key: alerts are set up again after the refresh
 let keyChangedOn = ""; // the PC whose new key changed this device's alert key (it needs a Turn on alerts tap)
 let knownEndpoint = "";
@@ -314,7 +315,7 @@ function entries() {
     const l = live.get(pc.key) || {};
     return {
       key: pc.key, app: pc.app, pcId: machineOf(pc) || (l.status && l.status.device.id) || "", device: pcName(pc),
-      status: l.status || null, error: l.error || "", fetchedAt: l.fetchedAt || 0, okAt: l.okAt || 0, fresh: isFresh(l),
+      status: l.status || null, error: l.error || "", fetchedAt: l.fetchedAt || 0, okAt: l.okAt || 0, fresh: isFresh(l), away: awayHere(pc),
     };
   });
 }
@@ -398,7 +399,20 @@ function whyBox(a, note, hint) {
   box.dataset.why = a.key;
   const sum = el("summary", "app-note", note);
   sum.append(el("span", "why-more", "Why?"));
-  box.append(sum, el("p", "app-hint", hint));
+  box.append(sum, el("p", "app-hint", hint), reportButton("reach", a.key));
+  return box;
+}
+
+// Under "can't send alerts here", wherever it stands: why, and what to do, behind a tap. `pcs`: those PCs' apps.
+const keyWhyText = (pcs) => setup.keyWhy(pcs.map((p) => ({ name: pcName(p), mine: p.mine })));
+
+function keyWhyBox(pcs, id) {
+  const box = el("details", "app-why key-why");
+  box.open = whyOpen.has(id);
+  box.dataset.why = id;
+  const sum = el("summary");
+  sum.append(el("span", "why-more", "Why?"));
+  box.append(sum, el("p", "app-hint", keyWhyText(pcs)));
   return box;
 }
 
@@ -412,22 +426,27 @@ function appSection(g, a, now) {
   const sec = el("div", "app-sec");
   const line = el("div", "app-line");
   line.append(appBadge(a.app));
-  const problem = a.state === "dropped" || a.state === "error" || a.state === "token";
+  const away = a.state === "dropped" && a.away; // (its rows stay, greyed: what it said last)
+  const problem = (a.state === "dropped" && !away) || a.state === "error" || a.state === "token";
   const why = a.state === "dropped" || a.state === "offline" ? reachWhy.get(a.key) : "";
   const hint = setup.reachHint(why, { device: g.name, app: a.app, here: hereWords() });
   const note = appNote(a, g.name, now, g.state === "dropped").replace(/last seen .*/i, (m) => m.replace(/ /g, "\u00a0")); // (on one line)
   if (a.state === "offline" && !settingUp(a.key, now)) line.append(whyBox(a, note, hint));
-  else if ((!a.rows.length && !a.qfTask) || problem) line.append(el("span", problem ? "app-note warn" : "app-note", note));
+  else if ((!a.rows.length && !a.qfTask) || problem || away) line.append(el("span", problem ? "app-note warn" : "app-note", note));
   sec.append(line);
   // Stopped answering mid-run, or just paired and not answering: why, in a line under the app, once the PCs'
   // /v1/hello has said. No network or Tailscale off here is the same for every PC: said once, on the first card.
   const open = a.state === "dropped" || (a.state === "offline" && settingUp(a.key, now));
-  if (open && !(["network", "tailscale"].includes(why) && saidOnce.has(why))) {
+  if (open && !(["network", "none"].includes(why) && saidOnce.has(why))) {
     saidOnce.add(why);
     sec.append(el("p", "app-hint", hint));
+    if (a.state === "offline") sec.append(reportButton("reach", a.key));
   }
-  if (a.state === "token") sec.append(el("p", "app-hint", `${g.name} answers, but no longer knows this device. On ${g.name}, open ${APP_NAMES[a.app] || "the app"}'s Settings, look for phone alerts, then Pair a phone. After that, tap Pair again here.`));
-  if (a === g.apps.find((x) => otherKeys.has(x.key))) sec.append(el("p", "app-hint warn", setup.keyWarning(g.name))); // (once for the PC)
+  if (a.state === "error") sec.append(reportButton("reach", a.key));
+  if (a.state === "token") sec.append(el("p", "app-hint", `${g.name} answers, but no longer knows this device. ${setup.pairWhere(g.name, a.app)} After that, tap Pair again here.`));
+  if (a === g.apps.find((x) => otherKeys.has(x.key))) { // (once for the PC)
+    sec.append(el("p", "app-hint warn", setup.keyWarning(g.name)), keyWhyBox(state.pcs.filter((p) => p.key === a.key), `alerts ${g.id}`));
+  }
   if (a.state === "token") sec.append(addButton("Pair again", "btn small ghost fit"));
   for (const r of a.rows) {
     rowsById.set(r.id, r);
@@ -569,7 +588,7 @@ function emptyState() {
   const node = $("empty-tpl").content.cloneNode(true);
   setLinks(node);
   const device = guessDeviceName(navigator.userAgent, navigator.maxTouchPoints || 0);
-  node.querySelector("[data-here]").textContent = device === "This device" ? "phone" : device;
+  node.querySelector("[data-here]").textContent = device === "This device" ? "device" : device;
   const install = supported === "install";
   for (const n of node.querySelectorAll("[data-setup]")) if (install) n.hidden = true;
   return node;
@@ -620,7 +639,7 @@ function connNote() {
   const text = setup.connText({ online: navigator.onLine !== false, causes, total: state.pcs.length, here: hereWords() });
   setText($("conn-note"), text);
   $("conn-note").hidden = !text;
-  return text ? ["network", "tailscale"] : [];
+  return text ? ["network", "none"] : [];
 }
 
 // The PCs that don't have this device's new alert address yet: one line for all of them, the reason behind "Why?". Not
@@ -669,7 +688,7 @@ function renderList() {
     drawAfterPress = true;
     return;
   }
-  $("drops").hidden = warned < 2 || quiet; // (the line above says why they stopped)
+  $("drops").hidden = warned < 2;
   setText($("drops-text"), `${warned} PCs stopped answering`);
   const had = listFocus();
   if (order === listOrder) {
@@ -742,7 +761,7 @@ function setupList() {
     pressedOn = null;
     if (!e.repeat) open(e.target);
   });
-  list.addEventListener("toggle", (e) => {
+  for (const box of [list, $("done-alerts")]) box.addEventListener("toggle", (e) => {
     const key = e.target.dataset.why;
     if (!key) return;
     if (e.target.open) whyOpen.add(key);
@@ -779,7 +798,8 @@ function tick() {
   if (!sum.hidden) {
     const n = new Set(entries().map((e) => e.pcId || e.device)).size;
     const last = Math.max(0, ...state.pcs.map((p) => (live.get(p.key) || {}).okAt || 0));
-    setText(sum, `${n} ${n === 1 ? "PC" : "PCs"} · ${!asked ? "checking…" : last ? agoText(now - last) : "no answer yet"}`);
+    const words = [`${n} ${n === 1 ? "PC" : "PCs"} · `, asked && last ? "updated " : "", !asked ? "checking…" : last ? agoText(now - last) : "no answer yet"];
+    words.forEach((w, i) => setText(sum.children[i], w)); // (the narrowest phones have no room for the middle one: app.css)
   }
   for (const node of document.querySelectorAll("#list [data-row]")) {
     const r = rowsById.get(node.dataset.row);
@@ -1015,15 +1035,15 @@ function barSub(text, live = false) {
 }
 
 // A PC's question answered from here: the same as pressing the button on the PC (clicks: setupDetail). The same
-// buttons in the same order on a task's page and on an alert's, then what came of it.
-function addAnswers(box, question, key, lead = "") {
-  const av = answerView(question, lastAnswer(key));
+// buttons in the same order on a task's page and on an alert's, then what came of it. kind: what the wait is (lib/answer.mjs questionKind).
+function addAnswers(box, question, key, lead = "", kind = "") {
+  const av = answerView(question, lastAnswer(key), kind);
   if (av.buttons.length) {
     if (asks.id !== question.id) asks = { id: question.id, at: Date.now() };
     if (lead) box.append(el("p", "answer-or", lead));
     const row = el("div", "answers");
     for (const b of av.buttons) {
-      const btn = el("button", `btn ${b.answer === "skip" ? "danger" : b.answer === "do_it" ? "" : "ghost"}`.trim(), b.label);
+      const btn = el("button", `btn ${b.answer === "skip" ? (kind === "email_check" ? "ghost" : "danger") : b.answer === "do_it" ? "" : "ghost"}`.trim(), b.label);
       btn.type = "button";
       btn.dataset.answer = b.answer;
       btn.dataset.q = question.id;
@@ -1035,9 +1055,19 @@ function addAnswers(box, question, key, lead = "") {
 }
 
 // "I'll do it" was sent from here, and the app still waits for that step at the PC. (Once it moves on, that is dealt with.)
+// To "Is this the form's email?" it means yes: there is no step then, and the run goes on.
 function stepIsYours(key, t) {
   const was = lastAnswer(key);
-  return !!was && was.state === "ok" && was.answer === "do_it" && (was.count == null || was.count === handled(t));
+  return !!was && was.state === "ok" && was.answer === "do_it" && was.kind !== "email_check" && !was.over && (was.count == null || was.count === handled(t));
+}
+
+// What a PC says after that answer: Sign Me Up waits while the person does the step (a wait of its own, no longer the
+// question that was answered), and the step is over once it waits no more.
+function followStep(key, t) {
+  const was = sent.get(key);
+  if (!was || was.state !== "ok" || was.answer !== "do_it") return;
+  if (t.needsYou) was.waits ||= t.detail?.question?.id !== was.question;
+  else if (was.waits) was.over = true;
 }
 
 // An answer can't be taken back, so a tap counts only when it was meant for the question it lands on: not the second
@@ -1099,7 +1129,8 @@ function drawDetail() {
   const doubt = silent || how === "token" || (how !== "ok" && !t.needsYou);
   const shown = silent && awayHere(pc) ? "offline" : how; // (this device's own connection: not a word about the PC)
   const pill = doubt ? el("span", `pill ${CHIP[shown]}`.trim(), silent && reachWhy.get(pc.key) === "slow" ? "No status" : GROUP_LABELS[shown])
-    : el("span", t.needsYou ? "pill red" : t.running ? "pill on" : "pill", taskState(t));
+    : !t.needsYou && stepIsYours(`${pc.key}/${t.id}`, t) ? el("span", "pill warn", "Your turn")
+      : el("span", t.needsYou ? "pill red" : t.running ? "pill on" : "pill", taskState(t));
   const name = el("h2", "detail-task", t.name);
   const upd = el("span", l.error ? "updated warn" : "updated", silent && l.okAt ? `Last seen ${agoText(now - l.okAt)}` : l.error ? troubleText(l, device, now)
     : l.okAt ? `${isFresh(l) ? "Updated" : "Last known"} ${agoText(now - l.okAt)}` : "");
@@ -1125,12 +1156,12 @@ function drawDetail() {
     nodes.push(group("What to do"));
     const todo = el("div", "card todo");
     todo.append(el("p", null, whole(whatToDo(pc.app, t, device))));
-    addAnswers(todo, t.detail && t.detail.question, `${pc.key}/${t.id}`, "Or answer from here:");
+    addAnswers(todo, t.detail && t.detail.question, `${pc.key}/${t.id}`, "Or answer from here:", questionKind(pc.app, t, t.detail?.question?.id));
     nodes.push(todo);
   } else if (!doubt) {
     const was = lastAnswer(`${pc.key}/${t.id}`);
     const unsure = !!was && was.state === "error" && was.why === "lost";
-    const yours = !!was && was.state === "ok" && was.answer === "do_it"; // the app waits for that step
+    const yours = !!was && was.state === "ok" && was.answer === "do_it" && was.kind !== "email_check"; // the app waits for that step
     const over = yours && !stepIsYours(`${pc.key}/${t.id}`, t);
     const ok = el("div", yours && !over ? "card todo" : "card todo calm");
     ok.append(el("p", null, yours && !over ? `Do the step on ${device}.` : unsure ? `Nothing needed from you right now, though ${device} never confirmed your answer.`
@@ -1150,7 +1181,7 @@ function drawDetail() {
   }
   prog.append(tiles, progressBar(t));
   const rt = rowTime(t, now, l.fetchedAt);
-  prog.append(factRow("Time left", rt.left ? (rt.left === "learning the form" || /^under /.test(rt.left) ? rt.left : `about ${rt.left}`) : t.left === 0 ? (pc.app === "anyphone" ? "none: all done" : "none: everyone is done") : "not known yet"));
+  prog.append(factRow("Time left", rt.left ? (rt.left === "learning the form" || /^under /.test(rt.left) ? rt.left : `about ${rt.left}`) : t.left === 0 ? (t.failed ? "none" : pc.app === "anyphone" ? "none: all done" : "none: everyone is done") : "not known yet"));
   if (rt.by) prog.append(factRow("Finish", rt.by.replace(/^by /, "about ")));
   // AnyPhone counts SIMs and texts, not people.
   prog.append(factRow(pc.app === "anyphone" ? "Per item" : "Per person", t.perPersonSeconds != null ? `about ${perPersonText(t.perPersonSeconds)}` : "not known yet"));
@@ -1184,13 +1215,13 @@ function inParts(...parts) {
   });
 }
 
-// Whether a PC gives no answer because this device is offline or its Tailscale off: nothing is known of the PC then.
-const awayHere = (pc) => ["network", "tailscale"].includes(reachWhy.get(pc.key));
+// Whether a PC gives no answer because this device is offline: nothing is known of the PC then.
+const awayHere = (pc) => navigator.onLine === false || reachWhy.get(pc.key) === "network";
 
 // What a run's page says while its PC gives no fresh answer (state: buildGroups), and what to do about it.
 function doubtText(how, pc, t) {
   const device = pcName(pc), app = APP_NAMES[pc.app] || "the app";
-  if (how === "token") return [`${device} answers, but no longer knows this device. On ${device}, open ${app}'s Settings, look for phone alerts, then Pair a phone. After that, tap Pair again on the list here.`];
+  if (how === "token") return [`${device} answers, but no longer knows this device. ${setup.pairWhere(device, pc.app)} After that, tap Pair again on the list here.`];
   if (how === "error") return [`${app} on ${device} answered with an error. If this stays, restart it there.`];
   if (how === "connecting") return [`Checking with ${device}…`];
   const why = reachWhy.get(pc.key);
@@ -1283,12 +1314,30 @@ const sameApp = (pc, app) => !!pc && (!app || pc.app === app);
 // The paired PC an alert came from, if this device still has it.
 const pcOfAlert = (rec) => (rec ? pcWith(rec.pc, rec.app, rec.pcName) : null);
 
-// Whether the PC has said, since the alert came, that it no longer asks its question (answered there, or moved on).
-function questionOver(pc, rec) {
+// What the PC has said about the alert's task since the alert came: { task: null when it lists it no more }, null while it
+// hasn't answered since.
+function saidSince(pc, rec) {
   const l = live.get(pc.key);
-  if (!isFresh(l) || l.error || l.askedAt <= rec.got) return false;
-  const t = l.status.tasks.find((x) => x.id === rec.task);
-  return !(t && t.detail && t.detail.question && t.detail.question.id === rec.question);
+  if (!isFresh(l) || l.error || l.askedAt <= rec.got) return null;
+  return { task: l.status.tasks.find((x) => x.id === rec.task) || null };
+}
+
+// Whether it no longer asks the alert's question (answered there, or moved on).
+function questionOver(pc, rec) {
+  const now = saidSince(pc, rec);
+  return !!now && now.task?.detail?.question?.id !== rec.question;
+}
+
+// What to do about an alert without a question once its PC has said more: { text, calm }, null when the alert's own words
+// still hold.
+function overtaken(pc, rec) {
+  const now = ["needs_you", "failed", "stopped"].includes(rec.kind) && !alerts.isQuefix(rec) && rec.task ? saidSince(pc, rec) : null;
+  if (!now) return null;
+  const t = now.task, name = pcName(pc), quiet = rec.kind === "stopped" && rec.reason === "quiet";
+  if (t?.running && !t.needsYou) return { text: `Nothing to do now: it is running${rec.kind === "needs_you" ? "" : " again"} on ${name}.`, calm: true };
+  if (rec.kind === "needs_you") return t && !t.needsYou ? { text: `Nothing to do now: it doesn't need you on ${name} any more.`, calm: true } : null;
+  if (t?.needsYou) return { text: `It ${quiet ? "goes on" : "was started again"}, and ${name} needs you. Open the task to see why.`, calm: false };
+  return quiet ? { text: `${name} answers again, but this run isn't going any more. Look at ${APP_NAMES[pc.app] || "the app"} there.`, calm: false } : null;
 }
 
 // Whether a scan that ended after that QueFix alert was sent found the windows in order. Both times are the PC's clock.
@@ -1359,31 +1408,35 @@ function drawAlert(rec) {
   const head = el("div", "card an-head");
   const pc = pcOfAlert(rec);
   const mine = sameApp(pc, rec.app);
+  const there = mine && !!rec.task && !!live.get(pc.key)?.status?.tasks.some((x) => x.id === rec.task); // the PC still lists it: it can be opened
   const question = mine && rec.kind === "needs_you" && rec.task && rec.question && rec.answers.length > 0;
   const over = question && questionOver(pc, rec);
   const was = question ? lastAnswer(`${pc.key}/${rec.task}`) : null;
   const task = over && live.get(pc.key).status.tasks.find((x) => x.id === rec.task);
   const yours = !!task && !!was && was.question === rec.question && stepIsYours(`${pc.key}/${rec.task}`, task);
-  const chip = el("span", `pill ${over ? "" : alerts.kindTone(rec)}`.trim(), alerts.kindLabel(rec));
-  head.append(chip, el("h3", "an-title", rec.title), el("p", "an-text", rec.body));
+  head.append(el("h3", "an-title", rec.title), el("p", "an-text", rec.body));
   const top = [head];
   body.push(group("What to do"));
   const sorted = mine && alerts.isQuefix(rec) && rec.kind === "needs_you" && backInOrder(pc, rec);
-  const todo = el("div", `card todo${yours || !over && !sorted && (rec.kind === "needs_you" || rec.kind === "failed") ? "" : " calm"}`);
+  const other = !!task && task.needsYou && !yours; // the question is over, and the task waits for something else
+  const later = mine && !question ? overtaken(pc, rec) : null;
+  const todo = el("div", `card todo${yours || other || (later ? !later.calm : !over && !sorted && (["needs_you", "failed"].includes(rec.kind) || rec.reason === "quiet")) ? "" : " calm"}`);
   const asksThis = { id: rec.question, answers: rec.answers };
+  const asked = question && !over ? live.get(pc.key)?.status?.tasks.find((x) => x.id === rec.task) : null;
+  const kind = questionKind(rec.app, asked, rec.question) ?? kindInAlert(rec.app, rec.body); // (until its PC has said: by the alert's own words)
   const mute = !!was && was.question === rec.question && !!was.why; // it failed, in this device's own words: over is all there is to say
   const buttons = !!question && answerView(asksThis, lastAnswer(`${pc.key}/${rec.task}`)).buttons.length > 0;
-  todo.append(el("p", null, yours ? `Do the step on ${pcName(pc)}.` : over ? `Nothing to do now: ${pcName(pc)} isn't asking this any more${mute && was.why === "lost" ? ", though it never confirmed your answer" : ""}.` : sorted ? `Nothing to do now: the last scan on ${pcName(pc)} found the windows in order.` : alerts.todoText(rec, buttons, rec.kind === "queue" ? !!pc : !!(mine && rec.task))));
+  todo.append(el("p", null, yours ? `Do the step on ${pcName(pc)}.` : later ? later.text : other ? `${pcName(pc)} isn't asking this any more, but it needs you for something else. Open the task to see what.` : over ? `Nothing to do now: ${pcName(pc)} isn't asking this any more${mute && was.why === "lost" ? ", though it never confirmed your answer" : ""}.` : sorted ? `Nothing to do now: the last scan on ${pcName(pc)} found the windows in order.` : alerts.todoText(rec, buttons, rec.kind === "queue" ? !!pc : alerts.isQuefix(rec) ? !!(mine && rec.task) : there)));
   if (question) {
-    if (!over) addAnswers(todo, asksThis, `${pc.key}/${rec.task}`);
-    else if (was && was.question === rec.question && !mute && (yours || was.state !== "ok" || was.answer !== "do_it")) addAnswers(todo, null, `${pc.key}/${rec.task}`); // what came of it
+    if (!over) addAnswers(todo, asksThis, `${pc.key}/${rec.task}`, kind === "email_check" ? asked?.reason || "" : "", kind); // (the alert may have been about something before it)
+    else if (was && was.question === rec.question && !mute && (yours || was.state !== "ok" || was.answer !== "do_it" || was.kind === "email_check")) addAnswers(todo, null, `${pc.key}/${rec.task}`); // what came of it
   }
   body.push(todo);
 
   // Ways into what sent it: the task or PC here, and the sender's own link.
   const go = el("div", "an-go");
   if (pc) {
-    const label = alerts.isQuefix(rec) && pc.app === "tabgod" ? "Open QueFix" : rec.task && mine ? "Open this task" : `Open ${pcName(pc)}`;
+    const label = alerts.isQuefix(rec) && pc.app === "tabgod" ? "Open QueFix" : there ? "Open this task" : `Open ${pcName(pc)}`;
     const b = el("button", question && !over ? "btn ghost wide" : "btn wide", label); // one main button on the page
     b.type = "button";
     b.dataset.go = "task"; // clicks: setupAlerts
@@ -1401,8 +1454,7 @@ function drawAlert(rec) {
   const first = body.splice(0);
   body.push(group("Details"));
   const facts = el("div", "card an-facts");
-  facts.append(factRow("App", alerts.appName(rec.app)));
-  if (rec.pcName || pc) facts.append(factRow("PC", rec.pcName || pcName(pc)));
+  if (!rec.pcName && pc) facts.append(factRow("PC", pcName(pc))); // (the bar has the app, and the PC the alert names)
   if (rec.taskName) facts.append(factRow(rec.app === "anyphone" ? "Job" : "Task", rec.taskName));
   facts.append(factRow("When", alertTime(rec)));
   if (rec.at && Math.abs(rec.got - rec.at) > 120_000) facts.append(factRow("Arrived", whenText(rec.got, Date.now())));
@@ -1537,24 +1589,35 @@ function setupAlerts() {
 const handled = (t) => (t.done || 0) + (t.failed || 0);
 async function sendAnswer(pc, taskId, question, answer) {
   const key = `${pc.key}/${taskId}`;
-  const t = live.get(pc.key)?.status?.tasks.find((x) => x.id === taskId);
-  const count = t ? handled(t) : null; // once it moves on, the answer is dealt with
+  const task = () => live.get(pc.key)?.status?.tasks.find((x) => x.id === taskId);
   const was = lastAnswer(key);
   if (was && was.question === question && (was.state === "sending" || was.state === "ok")) return;
   const draw = () => {
     if (detailOf) renderDetail();
     redrawAlert();
   };
+  const t = task(), count = t ? handled(t) : null; // once it moves on, the answer is dealt with
   sent.set(key, { question, answer, state: "sending", text: "Sending…", at: Date.now(), count });
   draw();
+  // What the answer means goes by the question. From an alert's button, before the PC was asked, the alert says which it is.
+  const asked = questionKind(pc.app, t, question);
+  const kind = Promise.resolve(asked ?? alerts.listAlerts().then((all) => kindInAlert(pc.app, all.find((a) => a.question === question)?.body) ?? ""));
+  // (a PC with words of its own on the button knows what it says after it)
+  const ours = async () => (await kind) === "email_check" && !t?.detail?.question?.labels?.[answer];
   let res, why = ""; // why: it failed and the PC said nothing about it: "lost" (no reply came) or "failed"
   try {
-    res = resultOf(answer, { data: await pcApi.answer(pc, question, answer) }, pcName(pc));
+    const at = Date.now(), send = () => pcApi.answer(pc, question, answer);
+    // A phone that wakes up loses its first call: once more then. The PC takes a question's first answer only.
+    const data = await send().catch((e) => {
+      if (e.kind !== "offline" || navigator.onLine === false || Date.now() - at >= QUICK_MS) throw e;
+      return sleep(AGAIN_MS).then(send);
+    });
+    res = resultOf(answer, { data }, pcName(pc), "", await ours());
   } catch (e) {
-    res = resultOf(answer, { error: e }, pcName(pc), navigator.onLine === false ? hereWords() : "");
+    res = resultOf(answer, { error: e }, pcName(pc), navigator.onLine === false ? hereWords() : "", await ours());
     if (!e.data?.message) why = e.kind === "offline" ? "lost" : "failed";
   }
-  sent.set(key, { question, answer, state: res.ok ? "ok" : "error", text: res.text, why, at: Date.now(), count });
+  sent.set(key, { question, answer, state: res.ok ? "ok" : "error", text: res.text, why, at: Date.now(), count, kind: await kind });
   $("announce").textContent = res.text;
   render();
   refresh(true);
@@ -1601,6 +1664,8 @@ function setupDetail() {
         if (!$("scan-step").hidden) openAdd(false, true);
         else show("add", true);
       }
+    } else if (to.screen === "report") {
+      openReport("", false);
     } else toHome();
   });
   addEventListener("keydown", (e) => {
@@ -1764,6 +1829,7 @@ async function fetchPc(pc, again = false) {
     const was = live.get(pc.key) || {}, q = status.quefix;
     live.set(pc.key, { status, fetchedAt: now, okAt: now, error: "", fresh: true, ask, askedAt, off: was.off, offAt: was.offAt,
       gaps: q ? scanGaps(was.gaps || [], was.status?.quefix?.scannedAt, q.scannedAt) : [] });
+    for (const t of status.tasks) followStep(`${pc.key}/${t.id}`, t);
     if (q && (!was.offAt || since(was.offAt) > CLOCK_MS)) askClock(pc, q.scannedAt);
     const patch = {};
     if (status.device.name && status.device.name !== pc.name) patch.name = status.device.name;
@@ -1886,7 +1952,7 @@ async function refresh(now = false) {
   return refreshing;
 }
 
-// Why the PCs that didn't answer can't be reached: no network here, Tailscale off here, that PC or its app off, or
+// Why the PCs that didn't answer can't be reached: no network here, no PC answers at all, that PC or its app off, or
 // its app answering slowly. Asks each of them GET /v1/hello (no token) after the list is shown, then shows the
 // reason under each. One check at a time.
 let reaching = null;
@@ -2055,7 +2121,7 @@ async function netRound() {
         keepTold(k, { token: reply.token, pc: (reply.pc && reply.pc.id) || "" }); // removed here while it was paired: told so below
         return false;
       }
-      const pc = { ...network.pairedEntry({ app: it.app, url: it.url, pc: "", name: "" }, reply), via: "own", phoneSent: true };
+      const pc = { ...network.pairedEntry({ app: it.app, url: it.url, pc: "", name: "" }, reply), via: "own", phoneSent: true, mine: true };
       keepPairing(pc, nameSent);
       render();
     },
@@ -2064,7 +2130,18 @@ async function netRound() {
   // (a refusal is about the entry as it was asked: not about one that a pairing by code changed meanwhile)
   const asAsked = (p) => p.token === held.get(p.key)?.token && !p.back === !held.get(p.key).back;
   for (const [key, patch] of r.patches) if (patch.phoneSent || state.pcs.some((p) => p.key === key && asAsked(p))) state = store.updatePc(state, key, patch);
-  if (r.patches.length) persist();
+  // Whose PCs these are has a say in the alert key: where that moves it, alerts are set up again with the new one.
+  const keyWas = push.alertKey(state.pcs);
+  for (const [key, mine] of r.owned) if (state.pcs.some((p) => p.key === key && asAsked(p))) state = store.updatePc(state, key, { mine });
+  if (r.patches.length || r.owned.length) persist();
+  const keyMoves = keyWas !== push.alertKey(state.pcs);
+  if (r.owned.length) { // (it also says why a PC can't send alerts here)
+    render();
+    renderAlertSettings();
+    if (keyMoves && !$("settings").hidden) renderPcList();
+    redrawDone();
+  }
+  if (keyMoves) syncAlerts({ again: true });
   clearTimeout(netSoon);
   if (r.soon) netSoon = setTimeout(() => document.hidden || netSync(), network.BACK_SKIP_MS + 1000);
   netMissed = r.missed;
@@ -2177,7 +2254,7 @@ function show(id, back = false) {
     if (!back) openers.set(cur.id, { node: document.activeElement, inList: listFocus() });
   }
   // What is still being typed (this device's name) counts: not every browser says so once the box is out of sight.
-  if (cur && cur.id !== id && document.activeElement?.tagName === "INPUT") document.activeElement.blur();
+  if (cur && cur.id !== id && ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) document.activeElement.blur();
   for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== id;
   if (id !== "detail") detailOf = null;
   if (id !== "alert" && id !== "alerts") alertOf = null;
@@ -2210,6 +2287,7 @@ function message(text, ok = false) {
   m.textContent = text;
   m.classList.toggle("ok", ok);
   m.hidden = !text;
+  $("add-report").hidden = true; // (a pairing that failed shows it: doPair)
   $("type-note").hidden = !!text && !ok; // (the error says what to type)
   if (!text) for (const id of ["f-address", "f-code"]) $(id).removeAttribute("aria-invalid");
   if (text) m.scrollIntoView({ block: "nearest" });
@@ -2356,7 +2434,7 @@ function syncAlerts({ again = false, check = false, fromTap = false, renew = fal
       const anew = renew || (!!state.wasBlocked && permission() === "granted");
       const was = new Map(state.pcs.map((p) => [p.key, p.pairedAt]));
       const r = await push.keepAlertsOn({ permission: permission(), reg, pcs: state.pcs, setMe: pcApi.setMe,
-        devices: check ? pcApi.devices : null, subKey: state.subKey, resent: state.resent, renew: anew, now: Date.now() });
+        devices: check ? pcApi.devices : null, subKey: state.subKey, resent: state.resent, renew: anew, now: Date.now(), online: internetHere });
       // (a PC paired again meanwhile has a new device entry, without the address: it is told at the next sync)
       for (const [key, patch] of r.patches) {
         if (state.pcs.some((p) => p.key === key && p.pairedAt === was.get(key))) state = store.updatePc(state, key, patch);
@@ -2405,6 +2483,12 @@ function syncAlerts({ again = false, check = false, fromTap = false, renew = fal
   return syncing;
 }
 let rekeying = false;
+
+// Whether the internet is there, not only a Wi-Fi: this app's own site answers. (A HEAD call: the worker answers GET from
+// what it keeps.)
+const internetHere = async () => navigator.onLine !== false
+  && push.within(fetch("./", { method: "HEAD", cache: "no-store" }), 5000).then(() => true, () => false);
+
 let hides = 0; // how often the page went out of sight
 const STUCK_MS = 15_000; // the browser gave no answer about alerts: asked again after this
 
@@ -2432,7 +2516,7 @@ function drawAlerts(sub) {
   alertsNow = push.alertsState({ supported, permission: permission(), sub, pcs: state.pcs, stuck: alertError === "stuck", known: alertsKnown });
   renderAlertStep();
   renderAlertSettings();
-  if (doneOf && doneOf.drawn !== alertsNow && !$("add").hidden && !$("done-step").hidden) drawDoneAlerts();
+  redrawDone();
 }
 
 // The tap on any "Turn on alerts" button: asks and subscribes straight away (inside the tap), then tells every PC.
@@ -2489,6 +2573,7 @@ function testPc() {
 async function sendTest() {
   const pc = testPc();
   if (!pc) return;
+  if (navigator.onLine === false) return testSays(setup.NO_NET);
   const b = $("test-btn"), run = ++testRun, since = Date.now(), at = knownEndpoint;
   const here = () => run === testRun;
   const came = new Promise((resolve) => {
@@ -2601,21 +2686,21 @@ function alertStep(st) {
     box.append(el("p", "alert-note", "Alerts only work in the Home Screen app. It keeps its own list of PCs, apart from Safari's."));
     return box;
   }
-  const failed = setup.alertsFailed(onHomeScreen() && device !== "This device");
+  const failed = alertError === "network" ? setup.NO_NET : setup.alertsFailed(onHomeScreen() && device !== "This device");
   if (st === "off" && turnOnAgain()) {
     // Alerts were on, and the alert key moved: one line and a button that subscribes again inside the tap.
     box.classList.add("again");
     title.textContent = "Alerts need turning on again";
     const b = button("Turn on", "btn small", () => turnOnAlerts(b));
     head.append(b);
-    if (alertError) box.append(el("p", "alert-error", failed));
+    if (alertError) box.append(el("p", "alert-error", failed), reportButton("alerts"));
     return box;
   }
   if (st === "stuck") {
     title.textContent = "Alerts can't be checked";
     box.append(el("p", "alert-text", setup.STUCK));
     const b = button("Try again", "btn wide big", () => turnOnAlerts(b));
-    box.append(b);
+    box.append(b, reportButton("alerts"));
     return box;
   }
   if (st === "off") {
@@ -2624,13 +2709,12 @@ function alertStep(st) {
     if (alertError) box.append(el("p", "alert-error", failed));
     const b = button("Turn on alerts", "btn wide big", () => turnOnAlerts(b));
     box.append(b);
+    if (alertError) box.append(reportButton("alerts"));
     return box;
   }
   if (st === "blocked") {
     title.textContent = "Alerts are blocked";
-    box.append(el("p", "alert-text", ios()
-      ? `Open the ${device === "iPad" ? "iPad" : "iPhone"}'s Settings, then Notifications, then Let Me Know, and turn on Allow Notifications. Then come back here.`
-      : "Allow notifications for this site in the browser's site settings, then come back here."));
+    box.append(el("p", "alert-text", setup.blockedText(device, onHomeScreen())), reportButton("alerts"));
     return box;
   }
   if (st === "old") {
@@ -2789,20 +2873,43 @@ function leavePairing() {
   pairBusy(false);
 }
 
-let doneOf = null; // the PC on the Done step: { name, otherKey, kept }
+// The first PC's Done step: a test alert, so that nobody finds out later that none arrive. Settings says what came of it,
+// with Repair under it, and takes this step's place: Back goes to the list.
+function testFromDone() {
+  openSettings(false);
+  try {
+    history.replaceState(nav.entryFor("settings"), "");
+  } catch {
+    // no history here
+  }
+  sendTest();
+}
+
+let doneOf = null; // the PC on the Done step: { name, app, kept, first }
+const donePcs = () => state.pcs.filter((p) => network.appKey(p.app, p.url) === doneOf.app);
+// Whether its alerts can't come here. Asked each time: whose it is, it may say only after this step has opened.
+const doneOtherKey = () => push.otherKeyPcs(state.pcs).some((x) => network.appKey(x.app, x.url) === doneOf.app);
+const doneNow = () => `${alertsNow} ${doneOtherKey()} ${keyWhyText(donePcs())}`;
+function redrawDone() {
+  if (doneOf && doneOf.drawn !== doneNow() && !$("add").hidden && !$("done-step").hidden) drawDoneAlerts();
+}
+
 function drawDoneAlerts() {
   if (!doneOf) return;
-  const { name, otherKey, kept: saved } = doneOf, out = [];
-  if (alertsNow === "on" && otherKey) out.push(el("p", "msg warn", setup.keyWarning(name)));
+  const { name, kept: saved } = doneOf, otherKey = doneOtherKey(), out = [];
+  const tryIt = doneOf.first && alertsNow === "on" && !otherKey;
+  if (alertsNow === "on" && otherKey) out.push(el("p", "msg warn", setup.keyWarning(name)), keyWhyBox(donePcs(), "done"));
   else if (alertsNow === "on") out.push(el("p", "msg ok", `Alerts are on. ${name} will let you know when it needs you.`));
   else {
     const step = alertStep(alertsNow);
     if (step) out.push(step);
   }
+  if (tryIt) out.push(button("Send a test alert", "btn wide big", testFromDone));
   if (!saved) out.unshift(el("p", "msg warn", "This device couldn't save the pairing (its storage is full or blocked), so it is gone when the app closes. Free some space, then pair again."));
-  doneOf.drawn = alertsNow;
+  doneOf.drawn = doneNow();
   holdFocus($("done-alerts"), () => $("done-alerts").replaceChildren(...out), () => $("done-btn"));
-  $("done-btn").classList.toggle("ghost", !!$("done-alerts").querySelector(".btn")); // one main button
+  $("done-btn").classList.toggle("ghost", !!$("done-alerts").querySelector(".btn:not(.ghost)")); // one main button
+  if (tryIt || (alertsNow === "on" && otherKey)) return keepDone();
   // Nothing more to read or do here: back to the list by itself, where the new PC now shows.
   if (saved && alertsNow !== "checking" && (!out.length || (alertsNow === "on" && !otherKey))) closeDoneSoon();
 }
@@ -2813,9 +2920,22 @@ async function doPair(p, start) {
   message("");
   pairBusy(true);
   doneOf = null;
+  let there = false;
   try {
     const nameSent = state.deviceName;
-    const r = await api.pair(p.url, p.code, nameSent, state.phoneId);
+    const send = () => api.pair(p.url, p.code, nameSent, state.phoneId);
+    // The first call to a PC's new web address can take longer than the app waits (Tailscale gets the certificate then).
+    // One that says who it is after all is asked once more.
+    const r = await send().catch(async (e) => {
+      there = e.kind === "offline" && await isThere(p.url);
+      if (!there || run !== pairRun) throw e;
+      return send();
+    }).catch(async (e) => {
+      const found = p.anyApp && ["code", "offline"].includes(e.kind) && run === pairRun && await pairOtherApp(p, nameSent);
+      if (!found) throw e;
+      p = found.p;
+      return found.r;
+    });
     if (!r || typeof r.token !== "string" || !r.token) throw new api.ApiError("http", 200);
     // phoneSent: an app before 1.3 drops the id, so it is sent once more when the app shows it speaks 1.3 (netRound).
     const pc = { ...network.pairedEntry(p, r), via: "code", phoneSent: false };
@@ -2825,7 +2945,9 @@ async function doPair(p, start) {
     const back = network.comeBack(state.pcs, pc);
     for (const key of back) state = store.updatePc(state, key, { refused: false, back: true, noAt: 0 });
     state = { ...state, ownSkip: {} };
+    const first = !state.pcs.length;
     const saved = keepPairing(pc, nameSent);
+    pairFault = null;
     netSync();
     if (run === pairRun) {
       pairBusy(false);
@@ -2833,7 +2955,6 @@ async function doPair(p, start) {
     }
     if (!$("settings").hidden) renderPcList();
     const name = pc.name || "the PC";
-    const otherKey = push.otherKeyPcs(state.pcs).some((x) => network.appKey(x.app, x.url) === network.appKey(pc.app, pc.url));
     if (!here()) {
       netNote(`Paired with ${name}.`);
       if (!pollTimer && !document.hidden) startPolling();
@@ -2854,12 +2975,12 @@ async function doPair(p, start) {
     if (supported === "ok") await syncAlerts({ again: true, fromTap: start.inTap });
     else await refreshAlerts();
     if (run !== pairRun) return;
-    doneOf = { name, otherKey, kept: saved };
+    doneOf = { name, app: network.appKey(pc.app, pc.url), kept: saved, first };
     drawDoneAlerts();
   } catch (e) {
     if (!here()) return void (run === pairRun && pairBusy(false)); // that PC wasn't paired, and nobody waits for it
-    const text = e.kind === "offline" ? await pairReach(p.url) : {
-      code: "That PC answers, but the code didn't work: it was used already, or it's over 10 minutes old. On the PC, open Pair a phone again for a new one.",
+    const text = e.kind === "offline" ? pairReach(there) : {
+      code: `That PC answers, but the code didn't work: it was used already, or it's over 10 minutes old. On the PC, open Pair a phone again for a new one.${p.anyApp ? " Type the address as it stands there, with the number at its end if it has one, like :8443." : ""}`,
       slow: "Too many tries. Wait a minute, then try again.",
       full: "That PC already has 10 devices. Remove one in its Settings first.",
     }[e.kind] || "Pairing didn't work. Make a new code on the PC and try again.";
@@ -2879,21 +3000,33 @@ async function doPair(p, start) {
       if (e.kind === "code") $("rescan-btn").focus();
     }
     message(text);
+    pairFault = { at: Date.now(), text };
+    $("add-report").hidden = false;
   }
 }
 
-// A pairing that got no answer: asks the address's /v1/hello, and looks at the PCs paired before, to say why.
-async function pairReach(url) {
-  const online = navigator.onLine !== false;
-  let helloOk = false;
-  if (online) {
+// Typed without the number at its end, an address is Sign Me Up's. The code may be another app's on that PC: those that are
+// open there are asked too. Resolves to { p, r } of the one that took it, null when none did.
+async function pairOtherApp(p, nameSent) {
+  const at = OTHER_PORTS.map((port) => `${p.url}:${port}`), open = await Promise.all(at.map(isThere));
+  for (const url of at.filter((_, i) => open[i])) {
     try {
-      await api.hello(url);
-      helloOk = true;
+      return { p: { ...p, url }, r: await api.pair(url, p.code, nameSent, state.phoneId) };
     } catch {
-      helloOk = false;
+      // not this one's code either
     }
   }
+  return null;
+}
+const OTHER_PORTS = [8443, 8444]; // TabGod, AnyPhone (PROTOCOL.md)
+
+let pairFault = null; // the last pairing that failed: { at, text } (the text names no PC), for a report
+
+const isThere = async (url) => navigator.onLine !== false && api.hello(url).then(() => true, () => false);
+
+// A pairing that got no answer: whether the address's /v1/hello did (helloOk), and the PCs paired before, say why.
+function pairReach(helloOk) {
+  const online = navigator.onLine !== false;
   const othersOk = state.pcs.some((p) => {
     const l = live.get(p.key);
     return !!l && (l.error ? l.error !== "offline" : l.fresh);
@@ -2917,7 +3050,7 @@ function setupAdd() {
     if (!url) return wrong("f-address", "Type the PC's address as shown on the PC, like my‑pc.tail1234.ts.net."); // non-breaking hyphens: the example stays in one piece
     if (!code) return wrong("f-code", "The code has 8 letters and numbers, like K7Q2‑9XMP.");
     scanned = null;
-    pairTap({ url, code, app: null, pc: "", name: "" }, true);
+    pairTap({ url, code, app: null, pc: "", name: "", anyApp: /^https:\/\/[^:]+$/.test(url) && !/:\d+\/?$/.test($("f-address").value.trim()) }, true);
   });
   $("confirm-btn").addEventListener("click", () => scanned && pairTap(scanned, false));
   $("rescan-btn").addEventListener("click", () => openAdd());
@@ -2971,7 +3104,7 @@ function renderAlertSettings() {
     note = `The alert key on ${keyChangedOn || "your PCs"} changed. Tap Turn on.`;
   }
   if (alertsNow === "install") note = "In Safari tap Share, then Add to Home Screen, and open Let Me Know from there.";
-  if (alertsNow === "blocked") note = ios() ? "Turn them on in Settings, Notifications, Let Me Know." : "Allow notifications for this site in the browser's settings.";
+  if (alertsNow === "blocked") note = ios() ? "Turn them on in Settings, Notifications, Let Me Know." : setup.blockedText(guessDeviceName(navigator.userAgent, navigator.maxTouchPoints || 0), onHomeScreen());
   foot.textContent = note;
   // PCs whose alerts can't reach this device, each in its own amber line apart from the note above.
   const lines = [];
@@ -2981,12 +3114,15 @@ function renderAlertSettings() {
     lines.push(state.lost.again ? setup.lostAgain(onHomeScreen() && hereWords() !== "this device") : setup.LOST);
   }
   $("repair-btn").classList.toggle("ghost", !lost || !!state.lost.again); // the main button when it is the way on
+  $("report-row").hidden = !(lost || alertsNow === "blocked" || alertsNow === "stuck" || (alertsNow === "off" && !!alertError));
+  const others = alertsNow === "on" || checking ? push.otherKeyPcs(state.pcs) : [];
   if (alertsNow === "on" || checking) {
-    const others = push.otherKeyPcs(state.pcs).map(pcName);
-    if (others.length) lines.push(setup.keyWarning(others));
     const none = state.pcs.filter((p) => !p.vapid);
     if (none.length) lines.push(noKeyText(none));
+    if (others.length) lines.push(setup.keyWarning(others.map(pcName))); // the last line: its Why? is right under it
   }
+  $("push-why").hidden = !others.length;
+  setText($("push-why").querySelector("p"), keyWhyText(others));
   $("push-key").textContent = lines.join("\n");
   $("push-key").hidden = !lines.length;
   drawFoot();
@@ -3000,9 +3136,13 @@ async function drawArrived() {
   if (last.hidden) return;
   if (!last.textContent) last.textContent = "\u00a0"; // (its line is there while the phone looks)
   const lost = alertsLost();
-  arrivedAt = Math.max(past(await store.lastArrived()), ...(await alerts.listAlerts()).map((a) => past(a.got)), past(arrivedAt));
+  await lastArrival();
   setText(last, arrivedAt ? `Last alert: ${whenText(arrivedAt, Date.now())}.` : "No alerts have arrived yet.");
   if (lost !== alertsLost()) renderAlertSettings();
+}
+
+async function lastArrival() {
+  arrivedAt = Math.max(past(await store.lastArrived()), ...(await alerts.listAlerts()).map((a) => past(a.got)), past(arrivedAt));
 }
 
 // PCs that sent no alert key: "<PC> can't send alerts yet. Update <App> on it."
@@ -3055,33 +3195,38 @@ function drawPcList() {
     txt.append(appBadge(pc.app), addressText(pc.url));
     if (other.has(pc.key)) txt.append(el("span", "sub warn", "Can't send alerts here"));
     const actions = el("div", "row-actions");
-    const devices = button(devsOpen.has(pc.key) ? "Hide" : "Devices", "btn small ghost", (e) => toggleDevices(pc, row, e.currentTarget));
-    const remove = button("Remove", "btn small danger", (e) => removePc(pc, e.currentTarget));
+    const devices = button(devsOpen.has(pc.key) ? "Hide" : "Manage", "btn small ghost", (e) => toggleDevices(pc, row, e.currentTarget));
     devices.dataset.pcBtn = `devices ${pc.key}`;
-    remove.dataset.pcBtn = `remove ${pc.key}`;
     devices.setAttribute("aria-expanded", "false");
-    for (const b of [devices, remove]) describedBy(b, `pc-${pc.key}`, txt); // which app, on which PC
-    actions.append(devices, remove);
+    describedBy(devices, `pc-${pc.key}`, txt); // which app, on which PC
+    actions.append(devices);
     row.append(txt, actions);
     box.append(row);
     if (devsOpen.has(pc.key)) toggleDevices(pc, row, devices);
   }
 }
 
+// What there is to manage about one app: the devices paired with it, and taking it off this one.
 async function toggleDevices(pc, row, btn) {
   const next = row.nextElementSibling;
   if (next && next.classList.contains("devs")) {
     btn.setAttribute("aria-expanded", "false");
-    btn.textContent = "Devices";
+    btn.textContent = "Manage";
     devsOpen.delete(pc.key);
     return next.remove();
   }
   devsOpen.add(pc.key);
   btn.textContent = "Hide";
   btn.setAttribute("aria-expanded", "true");
-  const box = el("div", "devs");
+  const part = el("div", "devs"), box = el("div");
   box.append(el("p", "muted", "Loading…"));
-  row.after(box);
+  const gone = button("Remove this app", "btn small danger", (e) => removePc(pc, e.currentTarget)); // there at once, and with the PC off
+  gone.dataset.pcBtn = `remove ${pc.key}`;
+  gone.setAttribute("aria-describedby", btn.getAttribute("aria-describedby"));
+  const end = el("div", "devs-end");
+  end.append(gone);
+  part.append(box, end);
+  row.after(part);
   try {
     const r = await pcApi.devices(pc);
     box.replaceChildren();
@@ -3117,7 +3262,7 @@ async function toggleDevices(pc, row, btn) {
   } catch (e) {
     // A refused token is a PC that answers: "can't reach" would send the person to Tailscale for nothing.
     box.replaceChildren(el("p", "muted", e && e.kind === "token"
-      ? `${pcName(pc)} no longer knows this device. Tap Remove, then pair it again.`
+      ? `${pcName(pc)} no longer knows this device. Remove this app, then pair it again.`
       : `Can't reach ${pcName(pc)} right now. ${setup.reachHint(reachWhy.get(pc.key), { device: pcName(pc), app: pc.app, here: hereWords() })}`));
   }
 }
@@ -3224,6 +3369,130 @@ function setupSettings() {
       applyTheme();
     });
   }
+}
+
+// ---------- Report a problem (lib/report.mjs) ----------
+
+// Where the app says that something doesn't work: about "alerts", "reach" or "pair". Clicks: setupReport.
+// key: the app it stands under, which the report then speaks of.
+function reportButton(about, key = "") {
+  const b = el("button", "btn small ghost fit", "Report a problem");
+  b.type = "button";
+  b.dataset.report = about;
+  if (key) b.dataset.reportKey = key;
+  return b;
+}
+
+let reportAbout = "", reportKey = "";
+let reportNow = null; // the report on the page: { id, text }
+let reportSent = false; // it went somewhere: the next one starts with an empty box
+const versions = new Map(); // pc key -> the version its app gave (/v1/hello)
+
+// push false: back or forward landed here, and the page is as it was left.
+function openReport(about = "", push = true, key = "") {
+  if (push) {
+    reportAbout = about;
+    reportKey = key;
+    reportStep(false);
+  }
+  // Asked while the person types: what a PC says by then is in the report, and nothing waits for one that is off.
+  for (const p of state.pcs) api.hello(p.url).then((r) => versions.set(p.key, String((r && r.version) || "")), () => {});
+  lastArrival().catch(() => {});
+  show("report", !push);
+  if (push) remember("report");
+}
+
+function reportStep(ready) {
+  $("report-form").hidden = ready;
+  $("report-ready").hidden = !ready;
+  reportSays("");
+}
+
+function reportSays(text, ok = true) {
+  const m = $("report-msg");
+  m.textContent = text;
+  m.classList.toggle("ok", ok);
+  m.classList.toggle("warn", !ok);
+  m.hidden = !text;
+}
+
+function reportFacts() {
+  const machines = [...new Set(state.pcs.map((p) => machineOf(p) || pcName(p)))];
+  return {
+    version: VERSION, ua: navigator.userAgent, touchPoints: navigator.maxTouchPoints || 0, homeScreen: onHomeScreen(), online: navigator.onLine !== false,
+    permission: permission(), about: reportAbout, alerts: alertsNow === "nopc" && state.pcs.length ? "checking" : alertsNow, failed: !!alertError && !["stuck", "network"].includes(alertError), again: turnOnAgain(),
+    lost: alertsNow === "on" && alertsLost() ? state.lost.at : 0, lostAgain: !!(state.lost && state.lost.again), otherKeys: alertsNow === "on" ? push.otherKeyPcs(state.pcs).length : 0,
+    lastAlert: past(arrivedAt), pairing: pairFault, atPc: state.pcs.findIndex((p) => p.key === reportKey),
+    pcs: state.pcs.map((p) => {
+      const l = live.get(p.key) || {};
+      return { app: p.app, machine: machines.indexOf(machineOf(p) || pcName(p)) + 1, version: versions.get(p.key) || "", why: reachWhy.get(p.key) || "", seen: l.okAt || 0,
+        state: ["offline", "token"].includes(l.error) ? l.error : l.error ? "error" : l.fresh ? "ok" : "" };
+    }),
+  };
+}
+
+// The names this app knows, which come out of what the person typed.
+function knownNames() {
+  const out = [state.deviceName];
+  const names = (v) => {
+    for (const [k, x] of Object.entries(v && typeof v === "object" ? v : {})) {
+      if (typeof x === "string" && /^(name|label|profile|event|person)$/i.test(k)) out.push(x);
+      else names(x);
+    }
+  };
+  for (const p of state.pcs) out.push(pcName(p), p.name, p.url.replace(/^https?:\/\//, "").split(/[.:]/)[0]);
+  for (const l of live.values()) names(l.status);
+  return out;
+}
+
+function makeReport() {
+  const now = Date.now(), id = report.reportId();
+  reportNow = { id, text: report.reportText({ id, said: report.mask($("report-said").value.slice(0, report.MAX_SAID), knownNames()), facts: reportFacts(), now }) };
+  reportSent = false;
+  $("report-text").textContent = reportNow.text;
+  $("report-mail").href = report.mailLink(id, reportNow.text, navigator.userAgent).href;
+  $("report-share").hidden = !navigator.share;
+  $("report-mail").classList.toggle("ghost", !!navigator.share); // one main button
+  reportStep(true);
+  scrollTo(0, 0);
+  $("report-ready-title").focus({ preventScroll: true });
+}
+
+async function copyReport(done) {
+  try {
+    await navigator.clipboard.writeText(reportNow.text);
+    reportSent = true;
+    reportSays(done);
+  } catch {
+    reportSays("Copying didn't work. Hold the text, choose Select all, then Copy.", false);
+  }
+}
+
+function setupReport() {
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-report]");
+    if (b) openReport(b.dataset.report, true, b.dataset.reportKey);
+  });
+  $("report-make").addEventListener("click", makeReport);
+  $("report-share").addEventListener("click", async () => {
+    reportSays("");
+    try {
+      await navigator.share({ title: `Let Me Know problem ${reportNow.id}`, text: reportNow.text });
+      reportSent = true;
+    } catch (e) {
+      if (!e || e.name !== "AbortError") reportSays("Sharing didn't work. Use Write an email or Copy.", false); // (AbortError: closed again)
+    }
+  });
+  $("report-mail").addEventListener("click", () => {
+    reportSent = true;
+    if (!report.mailLink(reportNow.id, reportNow.text, navigator.userAgent).whole) copyReport("Copied. Paste the text into the email yourself.");
+  });
+  $("report-copy").addEventListener("click", () => copyReport(`Copied. Paste it into an email to ${report.MAIL}.`));
+  $("report-again").addEventListener("click", () => {
+    if (reportSent) $("report-said").value = "";
+    reportStep(false);
+    $("report-said").focus({ preventScroll: true });
+  });
 }
 
 // ---------- Service worker, updates ----------
@@ -3422,6 +3691,7 @@ function init() {
   $("drops-clear").addEventListener("click", clearAllDrops);
   setupAdd();
   setupSettings();
+  setupReport();
   setupPull();
   for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", goBack);
   setupDetail();

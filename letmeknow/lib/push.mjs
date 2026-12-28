@@ -37,11 +37,19 @@ export function keysEqual(a, b) {
   return !!x && !!y && x.length > 0 && x.length === y.length && x.every((v, i) => v === y[i]);
 }
 
-// The alert key this device subscribes with: the one most paired PCs share (ties: the PC paired first). Every PC
-// should send the same one (PROTOCOL.md, Push); a PC with another key can't reach this device.
+// The alert key this device subscribes with: the one most of the person's own PCs share (ties: the PC paired first). Every
+// PC should send the same one (PROTOCOL.md, Push); a PC with another key can't reach this device. Whose a PC is, it says
+// itself (`mine`, lib/network.mjs syncNetwork). One that hasn't said yet has no say of its own: put before a friend's it would
+// move the subscription to its key for a moment, and the PCs that had this device's alerts would lose it. But one that has
+// the alerts now counts until it has said: it may be the person's own, off since before the app asked, and the key moved away
+// from it would leave it with a dead address. Not when it shares its key with a PC that said no: that is the same friend's.
 export function alertKey(pcs) {
+  const can = pcs.filter((p) => p.vapid);
+  const friends = can.filter((p) => p.mine === false);
+  const has = (p) => p.mine !== false && !!p.pushEndpoint && !friends.some((f) => keysEqual(f.vapid, p.vapid));
+  const from = can.some((p) => p.mine === true) ? can.filter((p) => p.mine === true || has(p)) : can;
   const n = new Map();
-  for (const p of pcs) if (p.vapid) n.set(p.vapid, (n.get(p.vapid) || 0) + 1);
+  for (const p of from) n.set(p.vapid, (n.get(p.vapid) || 0) + 1);
   let best = "", most = 0;
   for (const [k, c] of n) {
     if (c > most) {
@@ -111,8 +119,11 @@ export function subFits(sub, key, madeWith = "") {
 // The subscription for `key`: the current one when it fits, else a new one (an old one made with another key is
 // dropped first: one registration holds one subscription, bound to one key). Throws when subscribe() fails.
 // `renew`: the push service no longer takes the address, so the subscription is made anew even when its key fits.
-// Throws an error with `stuck` when the browser doesn't answer.
-export async function ensureSubscription(reg, key, madeWith = "", renew = false) {
+// Throws an error with `stuck` when the browser doesn't answer, and one with `kept` (the old subscription) when `online` says
+// that there is no internet: a browser holds one subscription, so the old one has to go before a new one can be asked for,
+// and without internet none would come.
+const always = async () => true;
+export async function ensureSubscription(reg, key, madeWith = "", renew = false, online = always) {
   let sub = null;
   try {
     sub = await within(reg.pushManager.getSubscription());
@@ -121,16 +132,19 @@ export async function ensureSubscription(reg, key, madeWith = "", renew = false)
     sub = null;
   }
   if (sub && !renew && subFits(sub, key, madeWith)) return { sub, fresh: false };
+  const subscribe = () => within(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(key) }));
   if (sub) {
+    if (!(await online())) throw Object.assign(new Error("no internet"), { kept: sub });
     try {
       await within(sub.unsubscribe());
     } catch (e) {
       if (e && e.stuck) throw e;
       // subscribe() below replaces it or says why not
     }
+    // Nothing is left now: a new one that doesn't come at once is asked for again.
+    return { sub: await subscribe().catch((e) => (e && e.stuck ? Promise.reject(e) : subscribe())), fresh: true };
   }
-  sub = await within(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(key) }));
-  return { sub, fresh: true };
+  return { sub: await subscribe(), fresh: true };
 }
 
 // Tells every PC what it needs to know, in parallel: PCs with this device's alert key get the subscription when its
@@ -195,7 +209,7 @@ export async function forgotten(pcs, endpoint, devices) {
 // and every PC has it (with `devices`, also those that dropped it: see forgotten). Nothing here subscribes unless
 // permission is already granted. With permission denied, PCs that had it are told to stop. Otherwise nothing is done.
 // { sub, key, patches, failed, rekeyed, error }: error is "subscribe" when the browser refused a new subscription,
-// "stuck" when it didn't answer; key is the alert key used. `subKey`: the key this device last subscribed with (1.3: when the PCs' shared key moves,
+// "stuck" when it didn't answer, "network" without internet (then sub is the one there was, if any); key is the alert key used. `subKey`: the key this device last subscribed with (1.3: when the PCs' shared key moves,
 // a browser that doesn't say which key its subscription has is subscribed again with the new one all the same).
 // `resent`: { endpoint, pcs } as the last call returned it: the PCs given this address again after they had dropped it.
 // One that has dropped it once more was told by its push service that nobody is there: the browser holds on to a dead
@@ -205,17 +219,17 @@ export async function forgotten(pcs, endpoint, devices) {
 // can hold an older address than it says (a list put back from a copy), and the push service may take that one without
 // a word although nothing arrives. Being told twice does no harm, so one that doesn't answer then isn't in `failed`.
 export const DAY_MS = 24 * 3600 * 1000;
-export async function keepAlertsOn({ permission, reg, pcs, setMe, devices = null, subKey = "", resent = null, renew = false, now = 0 }) {
+export async function keepAlertsOn({ permission, reg, pcs, setMe, devices = null, subKey = "", resent = null, renew = false, now = 0, online = always }) {
   const key = alertKey(pcs);
   const none = { sub: null, key, patches: [], failed: [], rekeyed: [], error: "" };
   if (!reg || !key) return none;
   if (permission === "denied") return { ...none, ...(await syncPcs(pcs, null, key, setMe)) };
   if (permission !== "granted") return none;
-  const failedBy = (e) => ({ ...none, error: e && e.stuck ? "stuck" : "subscribe" });
+  const failedBy = async (e) => (e && e.kept ? { ...none, sub: e.kept, error: "network" } : { ...none, error: e && e.stuck ? "stuck" : (await online()) ? "subscribe" : "network" });
   const thisDay = (t) => !!now && now >= t && now - t < DAY_MS;
   let sub;
   try {
-    ({ sub } = await ensureSubscription(reg, key, subKey, renew));
+    ({ sub } = await ensureSubscription(reg, key, subKey, renew, online));
   } catch (e) {
     return failedBy(e);
   }
@@ -224,7 +238,7 @@ export async function keepAlertsOn({ permission, reg, pcs, setMe, devices = null
   let renewedAt = (resent && resent.renewedAt) || 0;
   if (lost.some((k) => again.includes(k)) && !thisDay(renewedAt)) {
     try {
-      ({ sub } = await ensureSubscription(reg, key, subKey, true));
+      ({ sub } = await ensureSubscription(reg, key, subKey, true, online));
     } catch (e) {
       return failedBy(e);
     }

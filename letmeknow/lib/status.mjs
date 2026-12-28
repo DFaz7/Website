@@ -444,12 +444,18 @@ export function dropped(e, cleared = {}) {
 
 // Whether alerts say that every run in an app's last answer has ended since: then a PC that doesn't answer was turned off after
 // its work, not in the middle of it. `list`: the alerts kept on this device. One that was sent before that answer, and only came
-// later, may be about an earlier run of the task. "Went quiet" is no end: nobody knows.
+// later, may be about an earlier run of the task. "Went quiet" is no end: nobody knows. An alert's `at` is the PC's clock, the
+// answer's time this device's: a PC says both when a run should end and how long that is, which gives its clock.
+const pcClock = (e) => {
+  const t = e.status.tasks.find((x) => x.etaAt != null && x.etaSeconds != null);
+  const off = t ? t.etaAt - t.etaSeconds * 1000 - e.okAt : 0;
+  return Math.abs(off) < 60_000 ? 0 : off; // (the network's delay and rounding are no wrong clock)
+};
 export function endedSince(e, pc, list) {
   if (!pc || !e.status || !e.okAt) return false;
-  const on = e.status.tasks.filter((t) => t.running || t.needsYou);
+  const on = e.status.tasks.filter((t) => t.running || t.needsYou), off = pcClock(e);
   return on.length > 0 && on.every((t) => list.some((a) => a.app === e.app && a.pc === pc && a.task === t.id
-    && ["finished", "failed", "stopped"].includes(a.kind) && a.reason !== "quiet" && Math.min(a.got, a.at || a.got) > e.okAt));
+    && ["finished", "failed", "stopped"].includes(a.kind) && a.reason !== "quiet" && Math.min(a.got, a.at ? a.at - off : a.got) > e.okAt));
 }
 
 // The cleared drops still worth keeping: a removed app's entry goes, and so does one whose app has answered since.
@@ -460,8 +466,9 @@ export function keepCleared(cleared, entries) {
 }
 
 // One card per PC: the apps on one PC (SMU, TabGod, AnyPhone) share its id and name, so each card is one machine.
-// entries: [{ key, app, pcId, device, status | null, error, fetchedAt, okAt, fresh }]; `fresh` false means the
-// status is the one kept from before (the PC hasn't answered since the app opened). `cleared`: see dropped().
+// entries: [{ key, app, pcId, device, status | null, error, fetchedAt, okAt, fresh, away }]; `fresh` false means the
+// status is the one kept from before (the PC hasn't answered since the app opened). `away`: this device itself has no
+// connection, so an app that dropped may well be running: "Offline" on its card, and no warning. `cleared`: see dropped().
 // Each app on a PC: { key, app, state, rows, left, okAt, fresh }, state "ok" | "dropped" | "offline" | "token" |
 // "error" | "connecting"; rows are its tasks that need you or run, needs you first, then least time left, then the
 // ones still learning, by name. An app that stopped answering mid-run ("dropped") keeps its last known rows, marked
@@ -490,7 +497,7 @@ export function buildGroups(entries, now, cleared = {}) {
     if (qfTask) rows.splice(rows.indexOf(qfTask), 1);
     rows.sort((a, b) => a.rank - b.rank || (a.rank === 1 ? a.secs - b.secs : 0) || byName(a.task.name, b.task.name));
     const left = e.status ? e.status.tasks.reduce((n, t) => n + (t.left || 0), 0) : null;
-    g.apps.push({ key: e.key, app: e.app, state, rows, qfTask, left, okAt: e.okAt || 0, fresh: e.fresh !== false,
+    g.apps.push({ key: e.key, app: e.app, state, rows, qfTask, left, okAt: e.okAt || 0, fresh: e.fresh !== false, away: !!e.away,
       quefix: (state !== "offline" && e.status && e.status.quefix) || null });
   }
   const out = [];
@@ -503,8 +510,8 @@ export function buildGroups(entries, now, cleared = {}) {
     g.running = rows.filter((r) => r.task.running).length;
     const timed = rows.filter((r) => r.secs != null).map((r) => r.secs);
     g.minSecs = timed.length ? Math.min(...timed) : null;
-    g.drops = g.apps.filter((a) => a.state === "dropped").map((a) => [a.key, a.okAt]);
-    const states = g.apps.map((a) => a.state);
+    g.drops = g.apps.filter((a) => a.state === "dropped" && !a.away).map((a) => [a.key, a.okAt]);
+    const states = g.apps.map((a) => (a.state === "dropped" && a.away ? "offline" : a.state));
     const problem = ["token", "error"].find((s) => states.includes(s));
     g.state = g.needs ? "needs" : g.drops.length ? "dropped" : g.running && states.includes("ok") ? "running"
       : problem || (states.includes("connecting") ? "connecting" : states.every((s) => s === "offline") ? "offline" : "idle");
@@ -524,9 +531,9 @@ export const GROUP_LABELS = { needs: "Needs you", dropped: "Stopped answering", 
 // says "Stopped answering" already.
 export function appNote(a, device, now, titled = false) {
   const seen = a.okAt ? ` · last seen ${agoText(now - a.okAt)}` : "";
+  if (a.state === "offline" || (a.state === "dropped" && a.away)) return `Offline${seen}`;
   if (a.state === "dropped" && titled) return `Last seen ${agoText(now - a.okAt)}`;
   if (a.state === "dropped") return `Stopped answering mid-run${seen}`;
-  if (a.state === "offline") return `Offline${seen}`;
   if (a.state === "error") {
     return `It answered with an error${a.okAt ? ` · last known ${agoText(now - a.okAt)}` : ""}`;
   }
@@ -554,6 +561,13 @@ export function kindOf(app, task) {
   if (app === "tabgod") return "stuck";
   if (app === "smu") return SMU_REASONS[task.reason.toLowerCase()] || (task.reason ? "iwm" : "attention");
   return "stuck";
+}
+
+// The same from an alert's body, "<task>: <reason>" (PROTOCOL.md, Push): null when it says none of them.
+export function kindInAlert(app, body) {
+  const s = String(body || "").toLowerCase();
+  const hit = app === "smu" && Object.entries(SMU_REASONS).find(([reason]) => s === reason || s.endsWith(`: ${reason}`));
+  return hit ? hit[1] : null;
 }
 
 export const KIND_TITLES = {
