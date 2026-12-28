@@ -19,7 +19,7 @@ import {
   quefixSum, quefixTags, reachText, rowTime, scanGaps, sortText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.9.0";
+export const VERSION = "2.9.1";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -366,7 +366,7 @@ function taskRow(r) {
   const top = el("div", "task-top");
   const time = el("span", "task-left");
   time.dataset.left = "1";
-  const words = el("div", "task-words"); // the time goes under a name too long to share its line
+  const words = el("div", "task-words"); // the time stays beside the name's first line
   words.append(el("span", "task-name", t.name), time);
   top.append(words, svg(CHEVRON, "chev"));
   const nums = el("div", "task-nums");
@@ -2166,7 +2166,7 @@ async function netRound() {
 // any more, so nothing else would bring it back. Resolves to what to say about those that didn't: "" when all came back.
 async function showAgain() {
   while (netRun) await netRun.catch(() => {}); // (a sync may be telling one of them that it is hidden)
-  const no = { offline: [], code: [] };
+  let refused = [];
   netRun = Promise.all(state.hidden.map(async (k) => {
     const app = k.split("|")[0], url = k.slice(app.length + 1), nameSent = state.deviceName;
     try {
@@ -2176,10 +2176,13 @@ async function showAgain() {
       keepTold(k, null);
       keepPairing({ ...network.pairedEntry({ app, url, pc: "", name: "" }, r), via: "own", phoneSent: true }, nameSent);
     } catch (e) {
-      no[e.kind === "offline" ? "offline" : "code"].push(network.hiddenNames([k])[0]);
+      return [e.kind === "offline" ? "offline" : "code", network.hiddenNames([k])[0]];
     }
-  })).finally(() => (netRun = null));
+    return null;
+  })).then((all) => (refused = all.filter(Boolean))).finally(() => (netRun = null));
   await netRun;
+  const by = (kind) => refused.filter(([k]) => k === kind).map(([, name]) => name); // (as they stand under Hidden apps)
+  const no = { offline: by("offline"), code: by("code") };
   netSync();
   render();
   renderPcList();

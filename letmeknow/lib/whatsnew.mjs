@@ -57,6 +57,9 @@ export const WHATS_NEW = {
       "An alert offers “Open this task” only while the task is still there. After that, the button names the PC.",
     ],
   },
+  "2.9.1": {
+    fixed: ["Every row in a list now lines up, also beside a long name: what a PC needs and the time left always stand at the right."],
+  },
 };
 
 const num = (v) => String(v).split(".").map((n) => parseInt(n, 10) || 0);

@@ -1,6 +1,6 @@
 // Let Me Know service worker: the app shell offline, updates, and alerts.
 // VERSION must match app.js; a change here is what makes phones pick up a new version.
-const VERSION = "2.9.0";
+const VERSION = "2.9.1";
 const CACHE = `lmk-${VERSION}`;
 const LOCAL = ["localhost", "127.0.0.1"].includes(self.location.hostname);
 const SHELL = [
@@ -36,8 +36,8 @@ const LAZY = ["vendor/jsqr.js"];
 const SUMS = {
   "./": "22ed1b500a0b609a",
   "index.html": "22ed1b500a0b609a",
-  "app.css": "f6724270fb500cd2",
-  "app.js": "6a2cafbcba42c7aa",
+  "app.css": "72f85ddd6fc6e514",
+  "app.js": "3b164e4e04ece500",
   "theme.js": "e89ca3abdea88f10",
   "lib/alerts.mjs": "eda9b3a3c26b4e57",
   "lib/answer.mjs": "c6fa721c121b5022",
@@ -53,7 +53,7 @@ const SUMS = {
   "lib/store.mjs": "08cdaab14b98503d",
   "lib/tokens.mjs": "30585beb93bfd5fd",
   "lib/updating.mjs": "4249400da19a4ba1",
-  "lib/whatsnew.mjs": "0294ba0d8b03358e",
+  "lib/whatsnew.mjs": "3c09f85f4dd97ac3",
   "manifest.webmanifest": "f36d04adf78d4b3e",
   "icons/icon.svg": "e91bade13658f218",
   "icons/icon-192.png": "0916829e8afe6f7a",
