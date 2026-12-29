@@ -19,7 +19,7 @@ import {
   quefixSum, quefixTags, reachText, rowTime, scanGaps, sortText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.9.1";
+export const VERSION = "2.9.2";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 

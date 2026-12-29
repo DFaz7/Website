@@ -1,6 +1,6 @@
 // Let Me Know service worker: the app shell offline, updates, and alerts.
 // VERSION must match app.js; a change here is what makes phones pick up a new version.
-const VERSION = "2.9.1";
+const VERSION = "2.9.2";
 const CACHE = `lmk-${VERSION}`;
 const LOCAL = ["localhost", "127.0.0.1"].includes(self.location.hostname);
 const SHELL = [
@@ -37,7 +37,7 @@ const SUMS = {
   "./": "22ed1b500a0b609a",
   "index.html": "22ed1b500a0b609a",
   "app.css": "72f85ddd6fc6e514",
-  "app.js": "3b164e4e04ece500",
+  "app.js": "164b6f4d40703bc3",
   "theme.js": "e89ca3abdea88f10",
   "lib/alerts.mjs": "eda9b3a3c26b4e57",
   "lib/answer.mjs": "c6fa721c121b5022",
@@ -53,7 +53,7 @@ const SUMS = {
   "lib/store.mjs": "08cdaab14b98503d",
   "lib/tokens.mjs": "30585beb93bfd5fd",
   "lib/updating.mjs": "4249400da19a4ba1",
-  "lib/whatsnew.mjs": "3c09f85f4dd97ac3",
+  "lib/whatsnew.mjs": "470127b4d90b7d33",
   "manifest.webmanifest": "f36d04adf78d4b3e",
   "icons/icon.svg": "e91bade13658f218",
   "icons/icon-192.png": "0916829e8afe6f7a",
@@ -73,7 +73,9 @@ self.addEventListener("install", (event) => {
         // this one: refused here, the browser tries the whole install again at its next check.
         if (!LOCAL && (await sumOf(await res.clone().arrayBuffer())) !== SUMS[u]) throw new Error(`${u}: the site has not caught up yet`);
         tellProgress(++done, SHELL.length);
-        return [u, res];
+        // Cloudflare Pages answers index.html with a redirect to the folder, and a browser refuses a redirected answer for
+        // a page it is opening: kept as a plain one.
+        return [u, res.redirected ? new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers }) : res];
       }));
       const c = await caches.open(CACHE);
       await Promise.all(files.map(([u, res]) => c.put(u, res)));

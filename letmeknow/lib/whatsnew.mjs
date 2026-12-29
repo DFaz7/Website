@@ -60,6 +60,9 @@ export const WHATS_NEW = {
   "2.9.1": {
     fixed: ["Every row in a list now lines up, also beside a long name: what a PC needs and the time left always stand at the right."],
   },
+  "2.9.2": {
+    better: ["Let Me Know is now at letmeknowapp.pages.dev. Where you have it already, it carries on as before."],
+  },
 };
 
 const num = (v) => String(v).split(".").map((n) => parseInt(n, 10) || 0);
