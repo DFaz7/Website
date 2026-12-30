@@ -347,6 +347,17 @@ svg { display: block; }
 /* A reading TabGod isn't sure of: muted, with an amber "?", as the PC marks it */
 .unsure .qf-pos { color: var(--muted); }
 .qf-q { color: var(--amber); font-weight: 700; }
+/* Several links for each profile: which queues to show, and a list for each link */
+.seg.qf-switch { display: flex; flex-wrap: wrap; }
+.seg.qf-switch button { flex: 1 1 auto; display: grid; place-content: center; justify-items: center; min-width: 44px; min-height: 52px; padding: var(--s4); line-height: 1.25; }
+.qf-switch small { font-size: var(--t13); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); }
+[data-theme="light"] .seg.qf-switch { background: var(--track); } /* (--tile is the page's own colour there) */
+.qf-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; gap: var(--s16) var(--gap); }
+.qf-link { display: grid; gap: var(--s8); min-width: 0; }
+.qf-link-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s12); margin: 0 var(--s4); }
+.qf-link-head h4 { margin: 0; font-size: var(--t17); font-weight: 700; }
+.qf-link-head span { font-size: var(--t13); color: var(--muted); font-variant-numeric: tabular-nums; }
+.qf-none { margin: 0; padding: var(--s16) var(--pad); font-size: var(--t15); color: var(--muted); }
 /* No longer live: grey, as nothing here is known to be so now */
 .old .qf-name, .old .qf-pos, .old .qf-pair, .old .qf-q { color: var(--muted); }
 .old .qf-item.near, .old .qf-item.bad, .waits .qf-item.near, .waits .qf-item.bad { box-shadow: inset 4px 0 0 var(--faded); }
@@ -665,6 +676,7 @@ body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-botto
   /* the line under QueFix's title stays one line as its seconds change: the list under it never moves */
   .qf-page > .bar { grid-template-columns: 60px 1fr 60px; }
   .bar-sub.live { white-space: nowrap; }
+  .seg.qf-switch button { font-size: var(--t13); } /* (three links beside each other) */
 }
 /* "8 PCs · updated just now" is one line beside the three buttons from here up; narrower: "8 PCs · just now" */
 @media (max-width: 374px) { .summary-word { display: none; } }
@@ -720,6 +732,8 @@ body:has(.update:not([hidden])) { padding-bottom: calc(env(safe-area-inset-botto
   .qf-list { position: relative; columns: 300px; column-gap: 0; column-rule: 1px solid var(--line); }
   .qf-list::after { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: var(--card); } /* no line above a column's first row */
   .qf-item, .qf-unsure { break-inside: avoid; }
+  .qf-switch { justify-self: start; max-width: 100%; }
+  .seg.qf-switch button { min-width: 88px; }
 }
 @media (min-width: 1400px) {
   .view.home:has([data-cols="3"], [data-cols="4"]) { max-width: 1880px; }

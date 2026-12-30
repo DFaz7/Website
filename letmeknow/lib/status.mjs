@@ -150,7 +150,22 @@ export const QUEFIX_TASK = "quefix"; // its id in TabGod's tasks and alerts
 
 const DAY_S = 24 * 3600; // the longest wait TabGod's Timed can be set to
 
-// TabGod's optional `quefix`: null when missing or unusable. Rows sure first, then by rank, at most 100; names masked again here and
+// The most rows TabGod sends: 300, and 100 before 3.1.3. A list of that length may be cut, so how many windows showed no number isn't known.
+const ROWS_MAX = 300, ROWS_MAX_OLD = 100;
+
+// With two links or more for each profile every link is a queue of its own: { link, windows, unread } by number, `unread` being its
+// windows that showed no number (null where the list was cut). Windows of no known link come last, as link 0. null when there is one queue.
+function quefixLinks(raw, rows, cut) {
+  const read = new Map(), all = new Map();
+  for (const r of rows) read.set(r.link, (read.get(r.link) || 0) + 1);
+  for (const x of Array.isArray(raw) ? raw : []) if (x && typeof x === "object" && count(x.link)) all.set(count(x.link), count(x.windows) ?? 0);
+  for (const [link, n] of read) all.set(link, Math.max(n, all.get(link) ?? 0));
+  const links = [...all].filter(([, windows]) => windows).sort(([a], [b]) => (a || Infinity) - (b || Infinity))
+    .map(([link, windows]) => ({ link, windows, unread: cut ? null : windows - (read.get(link) || 0) }));
+  return links.filter((x) => x.link).length > 1 && rows.some((r) => r.link) ? links : null;
+}
+
+// TabGod's optional `quefix`: null when missing or unusable. Rows sure first, then by rank, at most ROWS_MAX; names masked again here and
 // "Window <rank>" when blank; at most 5 out-of-order pairs.
 export function normalizeQuefix(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -166,12 +181,13 @@ export function normalizeQuefix(raw) {
         sure: x.sure !== false,
         near: x.near === true,
         desktop: count(x.desktop),
+        link: count(x.link) || 0,
       };
     })
     // TabGod's own order: sure readings first, then by rank, so an unsure "1" never sits at the top as the
     // shortest queue. Sorting by rank alone moved unsure rows back between sure ones, out of number order.
     .sort((a, b) => (a.sure === b.sure ? 0 : a.sure ? -1 : 1) || a.rank - b.rank)
-    .slice(0, 100);
+    .slice(0, ROWS_MAX);
   const sent = (Array.isArray(raw.out_of_order) ? raw.out_of_order : [])
     .filter((x) => x && typeof x === "object")
     .map((x) => ({ first: text(String(x.first ?? ""), 80), then: text(String(x.then ?? ""), 80) }))
@@ -184,6 +200,7 @@ export function normalizeQuefix(raw) {
     .map(({ a, b, first, then }) => ({ first: a?.name || first, then: b?.name || then }));
   const out = Math.max(count(raw.out_of_order_count) ?? 0, sent.length);
   const windows = Math.max(count(raw.windows) ?? 0, rows.length);
+  const cut = windows > rows.length && (rows.length === ROWS_MAX || (rows.length === ROWS_MAX_OLD && !rows.some((r) => r.link)));
   // TabGod judges the order by the readings it is sure of: with fewer than two of them there is no order to speak of,
   // though it answers "in order" (it found nothing wrong).
   const order = out || raw.in_order === false ? "out" : rows.filter((r) => r.sure).length > 1 ? "in" : "unknown";
@@ -194,8 +211,9 @@ export function normalizeQuefix(raw) {
     every: raw.live === true && Number.isInteger(every) && (every === 0 || (every >= 5 && every <= DAY_S)) ? every : null,
     scannedAt: when(raw.scanned_at),
     windows,
-    // Windows that showed no queue number. Not known where the list was cut at 100.
-    numberless: rows.length < 100 ? windows - rows.length : 0,
+    cut,
+    numberless: cut ? 0 : windows - rows.length, // windows that showed no queue number
+    links: quefixLinks(raw.links, rows, cut),
     desktops: count(raw.desktops),
     order,
     outOfOrderCount: out,
@@ -297,6 +315,12 @@ export function quefixSum(q) {
   const on = q.desktops ? ` on ${q.desktops} ${q.desktops === 1 ? "desktop" : "desktops"}` : "";
   return `${windowsText(q.windows)}${on}${q.numberless ? ` · ${q.numberless} without a number` : ""}`;
 }
+
+// A link's name, and what stands beside it: "Link 1", "30 windows · 1 not read".
+export const linkName = (x) => (x.link ? `Link ${x.link}` : "Other windows");
+export const linkSum = (x) => `${windowsText(x.windows)}${x.unread ? ` · ${x.unread} not read` : ""}`;
+// A row's name in its own link's list: "7 · link 2" is "7" there.
+export const nameInLink = (r) => (r.link && r.name.endsWith(` · link ${r.link}`) ? r.name.slice(0, -` · link ${r.link}`.length) : r.name);
 
 // How the list is sorted, as TabGod's page has it: bars and numbers can stand in one list.
 export function quefixSort(q) {

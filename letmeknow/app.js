@@ -14,12 +14,12 @@ import { LABELS, answerFromParams, answerView, questionKind, resultOf } from "./
 import { patchChildren, patchInto, patchKeyed } from "./lib/patch.mjs";
 import { startScan } from "./lib/scan.mjs";
 import {
-  APP_NAMES, GROUP_LABELS, QUEFIX_TASK, agoText, appFromUrl, appNote, buildGroups, clockOff, codeAsTyped, endedSince, guessDeviceName, keepCleared, kindInAlert, needsYouCount,
+  APP_NAMES, GROUP_LABELS, QUEFIX_TASK, agoText, appFromUrl, appNote, buildGroups, clockOff, codeAsTyped, endedSince, guessDeviceName, keepCleared, kindInAlert, linkName, linkSum, nameInLink, needsYouCount,
   normalizeAddress, normalizeCode, normalizeStatus, outOfOrderRows, pairText, parsePairing, perPersonText, profileWord, quefixLine, quefixSort, quefixState, quefixWaits,
   quefixSum, quefixTags, reachText, rowTime, scanGaps, sortText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.9.2";
+export const VERSION = "2.10.0";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -871,9 +871,9 @@ function quefixWhy(pc, l, st) {
   return text ? { text } : null;
 }
 
-function quefixName(r) {
+function quefixName(r, name) {
   const who = el("div", "qf-who");
-  who.append(el("span", "qf-name", profileWord(r.name)));
+  who.append(el("span", "qf-name", profileWord(name)));
   if (r.desktop) who.append(el("span", "qf-desk", `Desktop ${r.desktop}`));
   return who;
 }
@@ -886,14 +886,54 @@ function quefixPlace(r) {
   return p;
 }
 
-function quefixItem(r, cls, key, words = "") {
+function quefixItem(r, cls, key, words = "", name = r.name) {
   const row = el("div", `${cls}${r.near ? " near" : ""}${r.sure ? "" : " unsure"}`);
   row.dataset.k = key;
   row.setAttribute("role", "listitem");
-  row.append(quefixName(r), quefixPlace(r));
+  row.append(quefixName(r, name), quefixPlace(r));
   const place = !r.position || r.position === "?" ? "place not read" : r.bar || /%$/.test(r.position) ? `progress ${r.position}` : `queue ${r.position}`;
-  row.setAttribute("aria-label", `${profileWord(r.name)}, ${place}${r.sure || place === "place not read" ? "" : ", not sure"}${r.near ? ", near the front" : ""}${words}${r.desktop ? `, desktop ${r.desktop}` : ""}`);
+  row.setAttribute("aria-label", `${profileWord(name)}, ${place}${r.sure || place === "place not read" ? "" : ", not sure"}${r.near ? ", near the front" : ""}${words}${r.desktop ? `, desktop ${r.desktop}` : ""}`);
   return row;
+}
+
+// With several links for each profile: a list for each link ("separate"), one of all ("all"), or one link's (its number).
+const QF_LINKS_KEY = "lmk.quefixLinks";
+let qfPick = "";
+try {
+  qfPick = localStorage.getItem(QF_LINKS_KEY) || "";
+} catch {
+  // blocked storage: as it is at first
+}
+const quefixPick = (q) => (qfPick === "all" || q.links.some((x) => String(x.link) === qfPick) ? qfPick : "separate");
+
+function pickLinks(pick) {
+  qfPick = pick;
+  try {
+    localStorage.setItem(QF_LINKS_KEY, pick);
+  } catch {
+    // only until the app is closed, then
+  }
+  renderQuefix(true);
+}
+
+function quefixSwitch(q, pick) {
+  const box = el("div", "seg qf-switch");
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "Which queues to show");
+  const add = (value, name, small, said) => {
+    const b = el("button");
+    b.type = "button";
+    b.dataset.k = b.dataset.qflinks = value;
+    b.setAttribute("aria-pressed", String(value === pick));
+    b.setAttribute("aria-label", `${name}, ${said}`);
+    b.append(el("span", null, name), el("small", null, small));
+    box.append(b);
+  };
+  const n = q.links.filter((x) => x.link).length;
+  add("separate", "Separate", `${n} links`, `a list for each of ${n} links`);
+  add("all", "All", String(q.windows), `${q.windows} windows in one list`);
+  for (const x of q.links) add(String(x.link), x.link ? linkName(x) : "Other", String(x.windows), linkSum(x));
+  return box;
 }
 
 // Nothing on the page moves while a finger is on it or the list still rolls.
@@ -902,8 +942,16 @@ const HELD_MS = 10_000; // (a finger whose lifting was never told doesn't hold t
 let rolledAt = 0, fingerAt = 0;
 function setupQuefix() {
   $("detail-body").addEventListener("click", (e) => {
+    const pick = e.target.closest("[data-qflinks]");
+    if (pick) return pickLinks(pick.dataset.qflinks);
     const b = e.target.closest("[data-jump]");
-    const part = b && [...$("detail-body").querySelectorAll("[data-k]")].find((n) => n.dataset.k === b.dataset.jump);
+    if (!b) return;
+    const find = () => [...$("detail-body").querySelectorAll("[data-k]")].find((n) => n.dataset.k === b.dataset.jump);
+    if (!find() && qfDrawn?.q?.links) { // it is in another link's list than the one that is shown
+      qfPick = "separate";
+      renderQuefix(true);
+    }
+    const part = find();
     if (part) toTop(part);
   });
   addEventListener("scroll", () => (rolledAt = Date.now()), { passive: true });
@@ -929,12 +977,12 @@ function keepPlace(body, draw) {
 
 // QueFix: is it live, who is near the front, what is out of order and what to do, then every window.
 const FRONT_MAX = 5;
-function renderQuefix() {
+function renderQuefix(picked = false) {
   const pc = state.pcs.find((p) => p.key === detailOf.key);
   const l = (pc && live.get(pc.key)) || {};
   const q = (l.status && l.status.quefix) || null;
   const now = Date.now();
-  if (qfDrawn && qfDrawn.q && q && (since(fingerAt) < HELD_MS || since(rolledAt) < ROLL_MS)) {
+  if (!picked && qfDrawn && qfDrawn.q && q && (since(fingerAt) < HELD_MS || since(rolledAt) < ROLL_MS)) {
     clearTimeout(qfWaits);
     qfWaits = setTimeout(() => detailOf && detailOf.view === "quefix" && renderQuefix(), ROLL_MS);
     quefixSub(now);
@@ -1006,24 +1054,42 @@ function renderQuefix() {
     box.append(el("p", "qf-do", sortText(q, pcName(pc))));
   }
   if (q.rows.length) {
+    const pick = q.links ? quefixPick(q) : "all", bad = outOfOrderRows(q);
     const head = add("list-h", el("div", "group qf-head"), main);
-    head.append(el("h3", null, "All windows"), el("span", null, quefixSort(q)));
-    const list = add("list", el("div", `card qf-list${old}`), main);
-    list.setAttribute("role", "list");
-    const bad = outOfOrderRows(q);
-    for (const r of q.rows) {
-      if (!r.sure && !list.querySelector(".qf-unsure")) { // (they are the last ones)
-        const why = el("div", "qf-unsure");
-        why.dataset.k = " unsure";
-        why.setAttribute("role", "listitem");
-        why.append(el("b", null, "Not sure"), el("span", null, "TabGod couldn’t read these for certain, so the order leaves them out."));
-        list.append(why);
+    head.append(el("h3", null, pick === "all" ? "All windows" : "By link"), el("span", null, quefixSort(q)));
+    if (q.links) add("switch", quefixSwitch(q, pick), main);
+    // One list, of `rows`; inside a link's own its name doesn't say the link again.
+    const fill = (rows, inLink) => {
+      const list = el("div", `card qf-list${old}`);
+      list.setAttribute("role", "list");
+      for (const r of rows) {
+        if (!r.sure && !list.querySelector(".qf-unsure")) { // (they are the last ones)
+          const why = el("div", "qf-unsure");
+          why.dataset.k = " unsure";
+          why.setAttribute("role", "listitem");
+          why.append(el("b", null, "Not sure"), el("span", null, "TabGod couldn’t read these for certain, so the order leaves them out."));
+          list.append(why);
+        }
+        list.append(quefixItem(r, `qf-item${bad.has(r) ? " bad" : ""}`, keys.get(r), bad.has(r) ? ", out of order" : "", inLink ? nameInLink(r) : r.name));
       }
-      list.append(quefixItem(r, `qf-item${bad.has(r) ? " bad" : ""}`, keys.get(r), bad.has(r) ? ", out of order" : ""));
+      return list;
+    };
+    if (pick === "all") add("list", fill(q.rows, false), main);
+    else {
+      const box = add("links", el("div", "qf-links"), main);
+      for (const x of q.links.filter((l) => pick === "separate" || String(l.link) === pick)) {
+        const sec = add(`link ${x.link}`, el("section", "qf-link"), box), rows = q.rows.filter((r) => r.link === x.link);
+        const top = add("h", el("div", "qf-link-head"), sec);
+        top.append(el("h4", null, linkName(x)), el("span", null, linkSum(x)));
+        const list = add("list", rows.length ? fill(rows, true) : el("p", "card qf-none", `No queue number on ${x.link ? `link ${x.link}` : "the other windows"}.`), sec);
+        if (rows.length) list.setAttribute("aria-label", linkName(x));
+      }
     }
-    if (q.rows.length >= 100 && q.windows > q.rows.length) add("foot", el("p", "foot", `The first ${q.rows.length} of ${q.windows} windows.`), main); // (TabGod sends no more)
+    if (q.cut) add("foot", el("p", "foot", `The first ${q.rows.length} of ${q.windows} windows.`), main); // (TabGod sends no more)
   }
-  keepPlace($("detail-body"), () => patchKeyed($("detail-body"), main.childNodes.length ? [side, main] : [side]));
+  const draw = () => patchKeyed($("detail-body"), main.childNodes.length ? [side, main] : [side]);
+  if (picked) draw(); // (other rows than before: there is no place to keep)
+  else keepPlace($("detail-body"), draw);
 }
 
 // The small line under the PC's name in the detail view's top bar, which stays put while a long list scrolls.

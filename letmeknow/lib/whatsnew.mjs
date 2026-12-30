@@ -63,6 +63,10 @@ export const WHATS_NEW = {
   "2.9.2": {
     better: ["Let Me Know is now at letmeknowapp.pages.dev. Where you have it already, it carries on as before."],
   },
+  "2.10.0": {
+    new: ["QueFix with two or more links for each profile: every link has its own list, the shortest queue first. Or show all in one list, or only one link."],
+    better: ["QueFix shows up to 300 windows. It was 100."],
+  },
 };
 
 const num = (v) => String(v).split(".").map((n) => parseInt(n, 10) || 0);
