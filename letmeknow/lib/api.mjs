@@ -10,7 +10,20 @@ export class ApiError extends Error {
   }
 }
 
-async function call(base, path, { method = "GET", token = "", body, ms = 7000 } = {}) {
+let changing = 0; // calls that change something on a PC (a pairing, an answer, a new token) still out
+export const writing = () => changing > 0;
+
+async function call(base, path, opts = {}) {
+  const changes = (opts.method || "GET") !== "GET";
+  if (changes) changing++;
+  try {
+    return await exchange(base, path, opts);
+  } finally {
+    if (changes) changing--;
+  }
+}
+
+async function exchange(base, path, { method = "GET", token = "", body, ms = 7000 } = {}) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), ms);
   const headers = {};

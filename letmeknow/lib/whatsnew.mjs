@@ -67,6 +67,10 @@ export const WHATS_NEW = {
     new: ["QueFix with two or more links for each profile: every link has its own list, the shortest queue first. Or show all in one list, or only one link."],
     better: ["QueFix shows up to 300 windows. It was 100."],
   },
+  "2.10.1": {
+    better: ["The list stays where you left it when an update reloads the app."],
+    fixed: ["A new version now opens by itself. It waits while you are typing, pairing or answering."],
+  },
 };
 
 const num = (v) => String(v).split(".").map((n) => parseInt(n, 10) || 0);

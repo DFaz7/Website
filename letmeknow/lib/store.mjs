@@ -255,6 +255,42 @@ export const saveBook = (book) => keepFor("pcs", book);
 // (sw.js, "The number on the app's icon"): { at, tasks: { "<app>|<pc id>|<task id>": true } }.
 export const saveNeeds = (needs) => keepFor("needs", needs);
 
+// The alert that was tapped, as the worker keeps it until a page has it (sw.js, TAP_KEY). keptTap: it, or null.
+// dropTap: this page has it.
+export const keptTap = () => inTap("readonly", null);
+export const dropTap = (tap) => inTap("readwrite", tap);
+
+function inTap(mode, drop) {
+  return new Promise((resolve) => {
+    const late = setTimeout(resolve, 3000, null); // a store that hangs
+    const done = (v) => {
+      clearTimeout(late);
+      resolve(v);
+    };
+    try {
+      const r = indexedDB.open("lmk-push", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("book");
+      r.onerror = () => done(null);
+      r.onsuccess = () => {
+        try {
+          const s = r.result.transaction("book", mode).objectStore("book");
+          const g = s.get("tap");
+          g.onsuccess = () => {
+            if (drop && g.result?.tap === drop) s.delete("tap");
+            r.result.close();
+            done(g.result || null);
+          };
+          g.onerror = () => done(null);
+        } catch {
+          done(null);
+        }
+      };
+    } catch {
+      done(null);
+    }
+  });
+}
+
 // When the last alert came to this device (sw.js, ARRIVED_KEY), 0 when none has.
 export function lastArrived() {
   return new Promise((resolve) => {

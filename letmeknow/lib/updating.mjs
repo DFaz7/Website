@@ -44,14 +44,20 @@ export function downloadText(done, total) {
 //                "elsewhere"  the bar: another window of the app has already switched, this page is the old one
 //                "updating"   the card, with how far it is (0 to 1; the parts of the job that are done)
 //                "failed"     the card, with Try again and Close
-//   reload()   opens the new version; idle()  whether this page may reload without anyone noticing
+//   reload()   opens the new version
+//   idle()     whether nothing on this page would be lost by taking a new version now, unasked. While it says yes a
+//              waiting version is taken without the bar or the card (take()); while it says no, the bar is there.
 export function createUpdater({ reg, container, show, reload, idle = () => false, timers = globalThis }) {
   let phase = "none";
   let wanted = false; // Update was tapped and it hasn't failed
   let mine = null; // the worker being switched to
+  let asking = 0; // counts the questions to the site: the answer to one that was given up counts for nothing
   let askedSite = false; // this tap has asked the site for a version newer than the one waiting
   let controlled = !!container.controller; // false on the very first open: that worker taking over is no update
   let reloading = false;
+  let quiet = false; // being taken without a tap: nothing of it is drawn
+  let behind = false; // another window has switched: this page is the old one
+  const gaveUp = new WeakSet(); // waiting workers that didn't take over by themselves: only a tap tries them again
   let clocks = [];
   const watched = new WeakSet();
 
@@ -68,27 +74,59 @@ export function createUpdater({ reg, container, show, reload, idle = () => false
   }
   function step(text, fraction) {
     stopClocks();
-    draw("updating", text, fraction);
-    clocks = [timers.setTimeout(() => draw("updating", TEXT.slow, fraction), SLOW_MS), timers.setTimeout(fail, FAIL_MS)];
+    const say = (t) => quiet || draw("updating", t, fraction);
+    say(text);
+    clocks = [timers.setTimeout(() => say(TEXT.slow), SLOW_MS), timers.setTimeout(fail, FAIL_MS)];
+  }
+  // Something was started while it was on its way: it waits again.
+  function standDown() {
+    stopClocks();
+    asking++;
+    wanted = false;
+    quiet = false;
+    mine = null;
+    if (behind) draw("elsewhere", TEXT.elsewhere);
+    else if (reg.waiting) draw("offer", TEXT.offer);
+    else draw("none");
   }
   function fail() {
     stopClocks();
     // The newest one got stuck on its way: the one that is here already will do.
     if (wanted && mine && reg.waiting && mine !== reg.waiting) return switchTo(reg.waiting);
-    wanted = false;
     reloading = false;
+    if (quiet) {
+      // Nobody asked for it, so no card: the version stays on offer, and isn't tried again by itself.
+      if (reg.waiting) gaveUp.add(reg.waiting);
+      return standDown();
+    }
+    wanted = false;
     mine = null;
     draw("failed", TEXT.failed);
   }
   function open() {
     if (reloading) return;
+    if (quiet && !idle()) return standDown();
     reloading = true;
     step(TEXT.open, 1);
     reload();
   }
   function offer() {
     // Not over the card, and not in place of "updated in another window".
-    if (!wanted && (phase === "none" || phase === "offer")) draw("offer", TEXT.offer);
+    if (wanted || (phase !== "none" && phase !== "offer")) return;
+    take();
+    if (!wanted) draw("offer", TEXT.offer);
+  }
+  // Taken without a tap, when nothing would be lost by it.
+  function take() {
+    if (stopped || wanted || reloading || !container.controller) return;
+    if (!behind && (!reg.waiting || gaveUp.has(reg.waiting))) return;
+    if (!idle()) return;
+    wanted = true;
+    quiet = true;
+    mine = null;
+    askedSite = false;
+    if (behind) open();
+    else go();
   }
 
   function watch(w) {
@@ -110,6 +148,7 @@ export function createUpdater({ reg, container, show, reload, idle = () => false
     });
   }
   function switchTo(w) {
+    if (quiet && !idle()) return standDown();
     mine = w;
     watch(w);
     step(TEXT.switch, 0.7);
@@ -120,8 +159,9 @@ export function createUpdater({ reg, container, show, reload, idle = () => false
   function askSite() {
     askedSite = true;
     step(TEXT.start, 0.05);
+    const turn = ++asking;
     return Promise.race([reg.update().catch(() => {}), new Promise((r) => timers.setTimeout(r, ASK_MS))]).then(() => {
-      if (wanted && !mine) go();
+      if (turn === asking && wanted && !mine) go();
     });
   }
   function go() {
@@ -151,7 +191,11 @@ export function createUpdater({ reg, container, show, reload, idle = () => false
       controlled = true;
       return;
     }
-    if (wanted || idle()) open();
+    behind = true;
+    if ((wanted && !quiet) || idle()) {
+      quiet = quiet || !wanted;
+      open();
+    } else if (quiet) standDown();
     else if (phase !== "updating") draw("elsewhere", TEXT.elsewhere);
   });
   reg.addEventListener("updatefound", () => watch(reg.installing));
@@ -162,6 +206,11 @@ export function createUpdater({ reg, container, show, reload, idle = () => false
   return {
     // The tap on Update, Reload or Try again. A second tap while one is going does nothing.
     press() {
+      if (quiet && wanted && !reloading) {
+        // Already on its way by itself: from here on it shows, as any tapped update does.
+        quiet = false;
+        return step(TEXT.switch, 0.7);
+      }
       if (wanted || reloading) return;
       const elsewhere = phase === "elsewhere";
       wanted = true;
@@ -170,6 +219,8 @@ export function createUpdater({ reg, container, show, reload, idle = () => false
       if (elsewhere) open();
       else go();
     },
+    // Called whenever something may have ended: a waiting version is taken if it now can be.
+    take,
     // Close on the failed card: the old version carries on, and the offer comes back if there is still one.
     close() {
       if (phase !== "failed") return;

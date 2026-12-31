@@ -19,7 +19,7 @@ import {
   quefixSum, quefixTags, reachText, rowTime, scanGaps, sortText, tailnetSuffix, taskState, whatToDo, whatsWrong, whenText,
 } from "./lib/status.mjs";
 
-export const VERSION = "2.10.0";
+export const VERSION = "2.10.1";
 const POLL_MS = 10_000;
 const RESYNC_MS = 60_000; // a PC that missed the alert subscription is offered it again at most this often
 
@@ -176,6 +176,12 @@ const whole = (text) => String(text).replace(/Sign Me Up/g, "Sign\u00a0Me\u00a0U
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+let working = 0; // jobs the person started that a reload would cut short
+function holding(job) {
+  working++;
+  return job.finally(() => working--);
+}
+
 // Runs a button's job once, with the button saying what it does meanwhile; a second press while it runs does nothing.
 async function busy(b, text, job) {
   if (b.disabled) return;
@@ -184,7 +190,7 @@ async function busy(b, text, job) {
   b.setAttribute("aria-busy", "true");
   b.textContent = text;
   try {
-    await job();
+    await holding(job());
   } finally {
     b.disabled = false;
     b.removeAttribute("aria-busy");
@@ -792,6 +798,7 @@ function render() {
 // Every second: the countdowns and how old the answers are, without rebuilding the rows. The time is the newest answer's, so
 // it never says "just now" for a round no PC answered.
 function tick() {
+  updater?.take(); // what held a new version back may have ended
   if (document.hidden) return; // drawn again as it is looked at (onOpen)
   const now = Date.now();
   const sum = $("summary");
@@ -2586,6 +2593,11 @@ function drawAlerts(sub) {
   renderAlertStep();
   renderAlertSettings();
   redrawDone();
+  // (the alerts step above the list is drawn or gone by now, and it moved what is under it)
+  if (leftAt && alertsNow !== "checking") {
+    toPlace();
+    leftAt = 0;
+  }
 }
 
 // The tap on any "Turn on alerts" button: asks and subscribes straight away (inside the tap), then tells every PC.
@@ -2597,7 +2609,7 @@ function turnOnAlerts(btn) {
     btn.dataset.text = btn.textContent;
     btn.textContent = "Turning on…";
   }
-  return Promise.all([asked, subscribed]).then(() => syncAlerts({ again: true, fromTap: true })).finally(() => {
+  return holding(Promise.all([asked, subscribed]).then(() => syncAlerts({ again: true, fromTap: true }))).finally(() => {
     drawDoneAlerts();
     if (btn && btn.isConnected) {
       btn.disabled = false;
@@ -2923,7 +2935,7 @@ function pairTap(p, fromTyped) {
     : { asked: Promise.resolve(permission()), subscribed: Promise.resolve(null) };
   start.inTap = supported === "ok" && !!swReg && !!key;
   typedFrom = fromTyped;
-  doPair(p, start);
+  holding(doPair(p, start));
 }
 
 function pairBusy(on) {
@@ -2951,7 +2963,7 @@ function testFromDone() {
   } catch {
     // no history here
   }
-  sendTest();
+  holding(sendTest());
 }
 
 let doneOf = null; // the PC on the Done step: { name, app, kept, first }
@@ -3416,7 +3428,7 @@ function setupSettings() {
     $("hidden-msg").textContent = left;
     $("hidden-msg").hidden = !left;
   }));
-  $("test-btn").addEventListener("click", sendTest);
+  $("test-btn").addEventListener("click", () => holding(sendTest()));
   $("repair-btn").addEventListener("click", repairAlerts);
   $("device-name").addEventListener("keydown", (e) => {
     if (e.key === "Enter") e.target.blur(); // the keyboard's Done: it goes away, and the name is kept
@@ -3603,11 +3615,65 @@ function pressUpdate() {
     .catch(() => {});
 }
 
+// A new version is taken without a tap only when a reload can lose nothing: the list is on the screen, no dialog is up,
+// nothing is typed, sent, paired or answered, and nobody is touching it. Never twice in a row.
+const TOUCH_MS = 5000; // a page in sight waits this long after a touch or a key
+const RELOAD_GAP_MS = 60_000;
+const RELOADED = "lmk.reloaded"; // sessionStorage: when the app last reloaded itself for an update
+let touchedAt = 0;
+let reloadedAt = 0;
+function mayTakeUpdate() {
+  if (!document.hidden && (pressing || Date.now() - touchedAt < TOUCH_MS)) return false;
+  // (unsaved: what this device couldn't keep, a new pairing among it, lives in this page alone)
+  if ($("home").hidden || pendingOpen || lookingForTap || working || unsaved || api.writing()) return false;
+  if ([...sent.values()].some((s) => s.state === "sending")) return false;
+  if ([...document.querySelectorAll("dialog")].some((d) => d.open || d.hasAttribute("open"))) return false;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return false;
+  // (this device's name is always filled in: it counts only while it has the cursor)
+  const boxes = [...document.querySelectorAll("input"), ...document.querySelectorAll("textarea")];
+  if (boxes.some((b) => b.id !== "device-name" && (b.value || "").trim())) return false;
+  let at = reloadedAt;
+  try {
+    at = Number(sessionStorage.getItem(RELOADED)) || at;
+  } catch {
+    // no storage: a reload starts the count anew
+  }
+  return !(at && Math.abs(Date.now() - at) < RELOAD_GAP_MS);
+}
+
+const LEFT_AT = "lmk.place"; // sessionStorage: where the list was left, over a reload for an update
+function reloadForUpdate() {
+  reloadedAt = Date.now();
+  try {
+    sessionStorage.setItem(RELOADED, String(reloadedAt));
+    if (!$("home").hidden) sessionStorage.setItem(LEFT_AT, JSON.stringify({ y: scrollY, why: [...whyOpen] }));
+  } catch {
+    // no storage
+  }
+  location.reload();
+}
+
+// After such a reload the list is as it was left: scrolled as far, the same "Why?" lines open. Once.
+let leftAt = 0; // how far it was scrolled, until what is drawn above the list is there again
+function toPlace() {
+  if (leftAt && !touchedAt && !$("home").hidden) scrollTo(0, leftAt);
+}
+
+function takePlace() {
+  try {
+    const place = JSON.parse(sessionStorage.getItem(LEFT_AT) || "null");
+    sessionStorage.removeItem(LEFT_AT);
+    for (const key of place?.why || []) whyOpen.add(key);
+    return Number(place?.y) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 function watchUpdates(reg) {
   updater?.stop();
   updater = updatingCard.createUpdater({
-    reg, container: navigator.serviceWorker, show: drawUpdate, reload: () => location.reload(),
-    idle: () => document.hidden && !$("home").hidden, // nothing half typed is lost
+    reg, container: navigator.serviceWorker, show: drawUpdate, reload: reloadForUpdate, idle: mayTakeUpdate,
   });
 }
 
@@ -3683,19 +3749,15 @@ function checkWorker() {
 function setupWorker() {
   if (!("serviceWorker" in navigator)) return;
   setupUpdates();
+  for (const type of ["pointerdown", "pointerup", "keydown", "wheel", "touchmove"]) {
+    addEventListener(type, () => (touchedAt = Date.now()), { capture: true, passive: true });
+  }
   // Listened to before the worker is asked for: an alert tapped while the app was still loading has its message waiting.
   // From the worker: an alert was tapped (open that PC/task), one arrived (refresh now), or a new version is on its way.
   navigator.serviceWorker.addEventListener("message", (e) => {
     const d = e.data || {};
-    if (d.type === "open" && typeof d.pc === "string") {
-      const reply = answerFromParams(new URLSearchParams({ q: String(d.question || ""), answer: String(d.answer || "") }));
-      endAsk(false); // a card that is open was about something else
-      closeDialog($("whatsnew"));
-      const want = wantOpen({ pc: d.pc, app: String(d.app || ""), task: String(d.task || ""), reply, alert: typeof d.alert === "string" ? d.alert : "" });
-      if (!(want.alert && !reply) && $("home").hidden && !detailOf) listInstead();
-      pendingOpen = want;
-      tryOpen();
-      refresh(true);
+    if ((d.type === "open" || d.type === "open-again") && typeof d.pc === "string") {
+      openTapped(d);
     } else if (d.type === "refresh") {
       if (Number(d.at)) noteArrival(Number(d.at));
       if (d.kind === "test") testCame?.(d);
@@ -3710,6 +3772,40 @@ function setupWorker() {
   setInterval(lookForUpdate, 30 * 60 * 1000);
 }
 
+// An alert was tapped: its page, or the task with the answer that was picked. Once for each tap.
+const TAP_MS = 60_000; // a kept tap older than this is forgotten: it must not pull somebody back later
+const tapsTaken = new Set();
+let lookingForTap = 0;
+function openTapped(d) {
+  if (d.tap) {
+    if (tapsTaken.has(d.tap)) return;
+    tapsTaken.add(d.tap);
+  }
+  const reply = answerFromParams(new URLSearchParams({ q: String(d.question || ""), answer: String(d.answer || "") }));
+  endAsk(false); // a card that is open was about something else
+  closeDialog($("whatsnew"));
+  const want = wantOpen({ pc: d.pc, app: String(d.app || ""), task: String(d.task || ""), reply, alert: typeof d.alert === "string" ? d.alert : "" });
+  if (!(want.alert && !reply) && $("home").hidden && !detailOf) listInstead();
+  pendingOpen = want;
+  tryOpen();
+  refresh(true);
+  if (d.tap) store.dropTap(d.tap);
+}
+
+// A tap whose message never reached a page (it came while this one was reloading): the worker kept it.
+async function takeKeptTap() {
+  lookingForTap++;
+  try {
+    const d = await store.keptTap();
+    if (!d?.tap || typeof d.pc !== "string") return;
+    const age = Date.now() - d.at;
+    if (age >= 0 && age < TAP_MS) openTapped(d);
+    else store.dropTap(d.tap);
+  } finally {
+    lookingForTap--;
+  }
+}
+
 function lookForUpdate() {
   checkWorker();
   swReg?.update().catch(() => {});
@@ -3720,6 +3816,7 @@ function onOpen() {
   adoptSaved();
   for (const l of live.values()) l.offAt = 0; // a clock can have been set while nobody looked
   readAlerts(); // the worker's word of one that came meanwhile can get lost
+  takeKeptTap(); // and so can the word of one that was tapped
   render(); // answers from before a long sleep are old now (isFresh)
   if (!$("add").hidden && !$("scan-step").hidden && !scanner) startCamera();
   if (state.pcs.length) startPolling();
@@ -3775,7 +3872,9 @@ function init() {
   } catch {
     // best effort
   }
+  leftAt = takePlace();
   render();
+  toPlace();
   // With permission granted, whether alerts are on depends on the subscription: wait for syncAlerts rather than
   // flash a "Turn on alerts" step that goes away a moment later.
   if (!(supported === "ok" && permission() === "granted")) refreshAlerts(null, null);
@@ -3794,7 +3893,12 @@ function init() {
       stopScan(); // the camera never stays on behind another app; it starts again with the page (onOpen)
       fingerOn = ""; // a screen locked under a finger may never say that it was lifted
       pressing = false;
-    } else onOpen();
+      updater?.take();
+    } else {
+      touchedAt = 0;
+      updater?.take(); // before anything else is started
+      onOpen();
+    }
   });
   setupWorker();
   setupWhatsNew();
@@ -3802,3 +3906,4 @@ function init() {
 }
 
 init();
+document.documentElement.dataset.up = "1"; // the app came up (rescue.js)

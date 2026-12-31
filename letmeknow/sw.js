@@ -1,6 +1,6 @@
 // Let Me Know service worker: the app shell offline, updates, and alerts.
 // VERSION must match app.js; a change here is what makes phones pick up a new version.
-const VERSION = "2.10.0";
+const VERSION = "2.10.1";
 const CACHE = `lmk-${VERSION}`;
 const LOCAL = ["localhost", "127.0.0.1"].includes(self.location.hostname);
 const SHELL = [
@@ -9,6 +9,7 @@ const SHELL = [
   "app.css",
   "app.js",
   "theme.js",
+  "rescue.js",
   "lib/alerts.mjs",
   "lib/answer.mjs",
   "lib/api.mjs",
@@ -34,14 +35,15 @@ const SHELL = [
 const LAZY = ["vendor/jsqr.js"];
 // The fingerprint of each of them in this version, written by dev/stamp.mjs.
 const SUMS = {
-  "./": "22ed1b500a0b609a",
-  "index.html": "22ed1b500a0b609a",
+  "./": "ca2a1a1120dae46a",
+  "index.html": "ca2a1a1120dae46a",
   "app.css": "50da7c8ad5288fc6",
-  "app.js": "8c2e3168ae51c423",
+  "app.js": "e1a0158de2bdf167",
   "theme.js": "e89ca3abdea88f10",
+  "rescue.js": "ca9213857e2c4101",
   "lib/alerts.mjs": "eda9b3a3c26b4e57",
   "lib/answer.mjs": "c6fa721c121b5022",
-  "lib/api.mjs": "8e57a3abfcfe2766",
+  "lib/api.mjs": "e99c0e5844877162",
   "lib/nav.mjs": "08ea8f8dbcfe24d0",
   "lib/network.mjs": "75f3d3f3ea5f2d6f",
   "lib/patch.mjs": "5fbb25565ecd208e",
@@ -50,10 +52,10 @@ const SUMS = {
   "lib/scan.mjs": "b7a538cf308586d3",
   "lib/setup.mjs": "7e71b086d029d5b7",
   "lib/status.mjs": "888ca179d65f64b8",
-  "lib/store.mjs": "08cdaab14b98503d",
+  "lib/store.mjs": "a8a3191b3e39d2c9",
   "lib/tokens.mjs": "30585beb93bfd5fd",
-  "lib/updating.mjs": "4249400da19a4ba1",
-  "lib/whatsnew.mjs": "a62cd49f7a703f6a",
+  "lib/updating.mjs": "9ee10da3f2b024e3",
+  "lib/whatsnew.mjs": "12701d49b41f5b22",
   "manifest.webmanifest": "f36d04adf78d4b3e",
   "icons/icon.svg": "e91bade13658f218",
   "icons/icon-192.png": "0916829e8afe6f7a",
@@ -81,7 +83,7 @@ self.addEventListener("install", (event) => {
       await Promise.all(files.map(([u, res]) => c.put(u, res)));
     })(),
   );
-  // No skipWaiting here: the app offers the update and the user taps it.
+  // No skipWaiting here: the app asks for it when a reload can lose nothing, else it offers the update.
 });
 
 // A file's fingerprint: the start of its SHA-256, line endings not counted (dev/stamp.mjs makes the same).
@@ -542,7 +544,7 @@ self.addEventListener("notificationclick", (event) => {
           const m = { type: "open", pc: d.pc || "", app: d.app || "", task: d.task || "" };
           if (alert) m.alert = alert;
           if (reply) Object.assign(m, { question: d.question, answer: reply });
-          w.postMessage(m);
+          await handOver(w, m);
         }
         return;
       }
@@ -550,6 +552,23 @@ self.addEventListener("notificationclick", (event) => {
     })(),
   );
 });
+
+// An open window can be reloading for an update the moment it is told, and a message to it is then lost. So the tap is
+// also kept (the app's store, "tap") until a page says it has it, by taking it out; one that opens reads it.
+const TAP_KEY = "tap";
+const TAP_AGAIN_MS = 1500;
+
+async function handOver(w, m) {
+  const tap = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  if (!(await writeKept(TAP_KEY, { ...m, tap, at: Date.now() }))) return w.postMessage(m); // no store: the message alone
+  w.postMessage({ ...m, tap });
+  for (let tries = 0; tries < 2; tries++) {
+    await new Promise((r) => setTimeout(r, TAP_AGAIN_MS));
+    if ((await readKept(TAP_KEY))?.tap !== tap) return;
+    // (another name the second time: a window still on an older version must not open it once more)
+    (await windows())[0]?.postMessage({ ...m, type: "open-again", tap });
+  }
+}
 
 // ---------- A new push address ----------
 // The browser can give this device another push address by itself. Every PC sends to the old one, where nothing arrives,
